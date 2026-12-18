@@ -2,8 +2,8 @@ cmake_minimum_required(VERSION 3.21)
 project(FFguiImages LANGUAGES CXX)
 
 include(CTest)
-find_package(Qt6 6.8 REQUIRED COMPONENTS Concurrent Quick QuickControls2 ShaderTools)
-qt_standard_project_setup(REQUIRES 6.8)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Concurrent Multimedia Quick QuickControls2 ShaderTools)
+qt_standard_project_setup(REQUIRES 6.12)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

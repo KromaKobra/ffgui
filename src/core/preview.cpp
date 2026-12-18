@@ -1,7 +1,11 @@
 #include "preview.h"
+#include "decoder.h"
+
+#include <utility>
 
 Preview::Preview(QObject *parent) : QObject(parent)
 {
+    DecoderThreads::tune(m_process);
     connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         finish(code == 0 && status == QProcess::NormalExit);
     });
@@ -40,9 +44,10 @@ void Preview::crop(const QImage &original, const QRect &selection)
 }
 
 void Preview::request(const QUrl &source, const QString &filters, const QSize &size,
-                      const QString &phase, int stream, double seconds)
+                      const QString &phase, int stream, double seconds,
+                      const QString &proxy, const QSize &pixels)
 {
-    const Request next{source, filters, size, phase, stream, seconds};
+    const Request next{source, filters, size, phase, stream, seconds, proxy, pixels};
     if (next == m_wanted && m_error.isEmpty())
         return;
     const bool render = !source.isEmpty() && (seconds > 0 || !filters.isEmpty());
@@ -57,25 +62,35 @@ void Preview::request(const QUrl &source, const QString &filters, const QSize &s
         emit frameChanged();
     }
     setRendering(render);
-    if (m_process.state() == QProcess::NotRunning && m_rendering)
-        start();
+    if (m_process.state() == QProcess::NotRunning) {
+        if (m_rendering) start();
+    } else if (!proxy.isEmpty() && !m_draft) {
+        // The original is slow to decode. A draft of the new frame is worth more.
+        m_superseded = true;
+        m_process.kill();
+    }
 }
 
-void Preview::start()
+void Preview::start(bool exact)
 {
     m_running = m_wanted;
+    m_draft = !exact && !m_running.proxy.isEmpty() && m_running.seconds > 0;
     // Apply the export graph at its real resolution before limiting the display buffer.
     QString graph = m_running.filters.isEmpty() ? "null" : m_running.filters;
     m_bufferSize = m_running.size;
     const auto size = m_running.size;
-    if (size.width() > 3072 || size.height() > 3072) {
-        m_bufferSize = size.scaled(3072, 3072, Qt::KeepAspectRatio).expandedTo({1, 1});
+    if (m_draft && !m_running.filters.isEmpty())
+        graph.prepend(QString("scale=%1:%2:flags=fast_bilinear,").arg(m_running.pixels.width()).arg(m_running.pixels.height()));
+    const int limit = m_draft ? 1280 : 3072;
+    if (m_draft || size.width() > limit || size.height() > limit) {
+        m_bufferSize = size.scaled(limit, limit, Qt::KeepAspectRatio).boundedTo(size).expandedTo({1, 1});
         graph += QString(",scale=%1:%2").arg(m_bufferSize.width()).arg(m_bufferSize.height());
     }
     QStringList args{"-nostdin", "-v", "error", "-filter_threads", "2", "-protocol_whitelist", "file,pipe"};
     if (m_running.seconds > 0)
         args << "-ss" << QString::number(m_running.seconds, 'f', 6);
-    args << "-i" << m_running.source.toLocalFile() << "-map" << "0:" + QString::number(m_running.stream)
+    args << "-i" << (m_draft ? m_running.proxy : m_running.source.toLocalFile())
+         << "-map" << "0:" + QString::number(m_draft ? 0 : m_running.stream)
          << "-vf" << graph << "-frames:v" << "1" << "-c:v" << "rawvideo" << "-pix_fmt" << "rgba"
          << "-f" << "rawvideo" << "pipe:1";
     m_process.start("ffmpeg", args);
@@ -85,6 +100,10 @@ void Preview::finish(bool ok)
 {
     const auto data = m_process.readAllStandardOutput();
     const auto error = m_process.readAllStandardError();
+    if (std::exchange(m_superseded, false)) {
+        if (m_rendering) start();
+        return;
+    }
     const bool latest = m_running == m_wanted;
     // Keep a slider responsive even when edits arrive faster than FFmpeg.
     // Never publish an intermediate frame from another editing phase or document.
@@ -96,13 +115,13 @@ void Preview::finish(bool ok)
         const auto *pixels = reinterpret_cast<const uchar *>(data.constData());
         m_frame = QImage(pixels, m_bufferSize.width(), m_bufferSize.height(), QImage::Format_RGBA8888).copy();
         emit frameChanged();
-    } else if (latest) {
+    } else if (latest && !m_draft) {
         m_error = error.isEmpty() ? tr("Cannot render preview. Check FFmpeg.") :
                                    QString::fromUtf8(error).trimmed().left(300);
         emit errorChanged();
     }
-    if (latest)
+    if (latest && !m_draft)
         setRendering(false);
     else if (m_rendering)
-        start();
+        start(latest);
 }

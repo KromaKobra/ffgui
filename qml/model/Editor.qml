@@ -54,15 +54,31 @@ Document {
     onStateChanged: timeline.sync(state.streams)
     readonly property Connections playhead: Connections {
         target: editor.timeline
-        function onPositionChanged() { Qt.callLater(editor.refreshPreview) }
+        // The player supplies the picture during playback. Pausing asks for the exact still.
+        function onPositionChanged() { if (!editor.timeline.streaming()) Qt.callLater(editor.refreshPreview) }
+        function onPlayingChanged() { Qt.callLater(editor.refreshPreview) }
         function onVisualChanged() { Qt.callLater(editor.refreshPreview) }
-        function onAudioError() { editor.status = "Audio preview requires ffplay" }
+        function onAudioError() { editor.status = "No sound: the audio output could not be opened" }
+    }
+    // The last played frame stays up until the still behind it is ready.
+    readonly property Connections stills: Connections {
+        target: editor.preview
+        function onFrameChanged() { editor.settle(false) }
+        function onRenderingChanged() { editor.settle(!editor.preview.rendering) }
+    }
+    function settle(finished) {
+        if ((finished || preview.hasFrame) && !timeline.streaming()) timeline.player.clearFrame()
     }
     function refreshPreview() {
+        const edited = Qt.size(trial ? trial.w : resultW, trial ? trial.h : resultH)
+        timeline.player.setView(showOriginal ? "" : previewFilters, showOriginal ? pixels : edited)
+        if (timeline.streaming() && preview.shows(timeline.visualSource, timeline.visualStream)) return
         const seekOriginal = showOriginal && timeline.visualTime > 0
-        const size = seekOriginal ? pixels : Qt.size(trial ? trial.w : resultW, trial ? trial.h : resultH)
+        const size = seekOriginal ? pixels : edited
         preview.request(timeline.visualSource, seekOriginal ? "" : previewFilters, size,
-                        cropping ? "crop" : "edit", timeline.visualStream, timeline.visualTime)
+                        cropping ? "crop" : "edit", timeline.visualStream, timeline.visualTime,
+                        timeline.visualProxy(), pixels)
+        settle(!preview.rendering)
     }
 
     signal requestSave()

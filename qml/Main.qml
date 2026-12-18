@@ -38,6 +38,11 @@ ApplicationWindow {
             errorDialog.open()
         }
     }
+    // Playback shows at most one new picture per screen refresh.
+    FrameAnimation {
+        running: doc.timeline.playing
+        onTriggered: doc.timeline.advance()
+    }
     function openMedia(replace: bool) {
         openDialog.replace = replace
         openDialog.open()
@@ -210,14 +215,15 @@ ApplicationWindow {
             dim: true; font.pixelSize: 10
             text: !doc.hasMedia ? "No media" : (doc.hasPicture ? doc.pixels.width + "×" + doc.pixels.height + " → " + doc.resultW + "×" + doc.resultH : "Audio")
                   + "  ·  " + doc.state.format.toUpperCase() + "  ·  " + doc.fileSize
-                  + "  ·  FFmpeg: " + (doc.busy ? "exporting…" : doc.preview.rendering ? "previewing…" : "idle")
+                  + "  ·  FFmpeg: " + (doc.busy ? "exporting…" : doc.timeline.playing ? "playing" : doc.preview.rendering ? "previewing…" : "idle")
         }
         Label {
             anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
             dim: true; font.pixelSize: 10
             width: parent.width/2; elide: Text.ElideMiddle; horizontalAlignment: Text.AlignRight
             textFormat: Text.PlainText
-            text: doc.loading ? "Reading media…" : doc.busy ? "Exporting…" : doc.status
+            text: doc.loading ? "Reading media…" : doc.busy ? "Exporting…"
+                  : doc.timeline.proxyProgress >= 0 ? "Preparing smooth playback… " + doc.timeline.proxyProgress + "%" : doc.status
         }
     }
 }

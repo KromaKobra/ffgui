@@ -5,10 +5,10 @@ audio on a timeline, apply edits and export selected streams with FFmpeg.
 
 ## Run locally
 
-Install CMake 3.21+, a C++17 compiler and Qt 6.8+ with Quick, Quick Controls,
-Quick Dialogs, Concurrent, Shader Tools and Qt Test. Put `ffmpeg` and `ffprobe` on
-your PATH. Install `ffplay` for audio monitoring. The installed FFmpeg build determines which containers and
-encoders are available. Install `exiv2` to read and write image metadata
+Install CMake 3.21+, a C++17 compiler and Qt 6.12+ with Quick, Quick Controls,
+Quick Dialogs, Multimedia, Concurrent, Shader Tools and Qt Test. Put `ffmpeg` and
+`ffprobe` on your PATH. The installed FFmpeg build determines which containers and
+encoders are available, and how fast video decodes. Install `exiv2` to read and write image metadata
 in PNG, JPEG, WebP and TIFF files.
 
 Place the Quilt checkout at `../quilt` and run the following from the project root.
@@ -35,7 +35,7 @@ Use `-DBUILD_TESTING=OFF` to build without Qt Test.
 │       └── export/         Output, streams, metadata and command
 ├── src/                    C++ entry point
 │   └── core/               Media library and FFgui.Core QML bridge
-├── tests/                  Document and offscreen UI tests
+├── tests/                  Document, playback and offscreen UI tests
 │   └── fixtures/           Test inputs
 ├── CMakeLists.txt          Dependencies and application target
 └── run.sh                  Local build and launch

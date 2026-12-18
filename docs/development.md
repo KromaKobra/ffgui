@@ -6,8 +6,8 @@ From the repository root, with the [dependencies](../README.md#run-locally) inst
 
 ```sh
 cmake -S . -B build
-cmake --build build --target ffgui-images editor-test document-test composition-test timeline-test editor_ui_qmllint timeline_ui_qmllint --parallel 6
-ctest --test-dir build --output-on-failure
+cmake --build build --target ffgui-images editor-test document-test composition-test timeline-test playback-test proxies-test editor_ui_qmllint timeline_ui_qmllint --parallel 6
+ctest --test-dir build --output-on-failure --parallel 4
 ```
 
 The default build places the executable in `build/`.
@@ -19,6 +19,15 @@ The QML language server and linter also look in `build/` for generated modules.
   renderer. They exercise gestures, history, docking and export. Rendering and export
   tests skip when FFmpeg is absent. Set `FFGUI_SCREENSHOTS=1` when running
   CTest to capture the editor layouts in `build/tests/`.
+- [Playback tests](../tests/tst_playback.cpp) play generated clips in real
+  time and compare every picture with the clock. CTest runs them alone, so
+  that load from other suites cannot cause late frames.
+- [Proxy tests](../tests/tst_proxies.cpp) cover building, reuse, cleanup and
+  the size limit of preview copies, in a temporary cache.
+
+Tests set `FFGUI_AUDIO=null`, which replaces the sound device with a silent
+one that keeps time. Set `FFGUI_PLAYBACK_STATS=1` when running the editor to
+log shown, dropped and late frames each time playback pauses.
 
 ## Timeline and sources
 
@@ -39,8 +48,37 @@ cover these rules without decoding media. The model
 keeps decoded images outside history snapshots and updates rows when the
 editor restores a snapshot. The playhead uses seconds. Video stepping
 uses the active stream's average rate, so frame numbers are estimates
-for variable-rate video. The preview coalesces seeks during scrubbing and
-can skip intermediate frames during playback. Export uses the full inputs.
+for variable-rate video. The preview coalesces seeks during scrubbing.
+Export uses the full inputs.
+
+## Playback
+
+Timeline owns a [Player](../src/core/player.cpp). Starting a process for
+each frame is far too slow, so the player runs one FFmpeg process per stream
+for as long as playback lasts.
+
+- [DecoderThreads](../src/core/decoder.cpp) reads each process on its own
+  thread into a bounded buffer. A full buffer stops the reading, and FFmpeg
+  then waits on its pipe without using the CPU.
+- [VideoStream](../src/core/videostream.cpp) applies the same filter graph as
+  the export, scales to the size on screen and queues up to eight frames at a
+  constant rate, so a frame's number gives its time.
+- [AudioPlayer](../src/core/audioplayer.cpp) fills a lock-free ring that the
+  sound device's callback reads. Volume is applied in the callback. Keep that
+  function free of locks and allocation.
+- Sound is the clock. The window calls `Timeline.advance()` on every refresh,
+  which shows the newest frame that is due and skips older ones. Without
+  sound, the clock waits for a slow decoder instead.
+- An edit during playback starts a second video stream slightly ahead. It
+  replaces the first when playback reaches it. A video stream that falls a
+  second behind the sound is replaced in the same way.
+- Pausing leaves the decoders blocked for 30 seconds so that playback resumes
+  at once. Seeking and editing while paused release them.
+- [Proxies](../src/core/proxies.cpp) times a short decode of each clip above
+  720p. Below 1.5 times real time, it builds a smaller copy with a keyframe
+  every 10 frames. Edits use source pixels, so the copy is scaled up to the
+  source size before the filters. Only Player and Preview read proxies.
+  `Media::arguments()` never does.
 
 ## How edits reach the screen and disk
 
@@ -70,7 +108,9 @@ outside the undo history.
   a trial operation. The crop draft uses a viewport overlay instead.
 - [Preview](../src/core/preview.cpp) runs FFmpeg asynchronously with one
   pending request. The display buffer is capped at 3072 pixels on its long
-  side. Original uses the source image in memory. The preview is uncompressed,
+  side. A clip with a proxy shows a draft from it first. Preview renders
+  nothing during playback, when the player supplies the picture, and supplies
+  the exact frame after a pause. Original uses the source image in memory. The preview is uncompressed,
   so lossy formats can look different after encoding.
 - Document builds one argument list for command display and export. It
   explicitly maps selected streams and tags, then runs FFmpeg and, for

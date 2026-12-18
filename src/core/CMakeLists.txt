@@ -7,6 +7,17 @@ qt_add_qml_module(editor_core STATIC
     SOURCES
         timeline.cpp
         timeline.h
+        player.cpp
+        player.h
+        audioplayer.cpp
+        audioplayer.h
+        proxies.cpp
+        proxies.h
+        videostream.cpp
+        videostream.h
+        decoder.cpp
+        decoder.h
+        ringbuffer.h
         document.cpp
         document.h
         preview.cpp
@@ -14,4 +25,4 @@ qt_add_qml_module(editor_core STATIC
 )
 
 target_include_directories(editor_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(editor_core PUBLIC media_core Qt6::Qml PRIVATE Qt6::Concurrent)
+target_link_libraries(editor_core PUBLIC media_core Qt6::Qml Qt6::Multimedia PRIVATE Qt6::Concurrent)

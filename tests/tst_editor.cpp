@@ -432,6 +432,7 @@ private slots:
         QCOMPARE(line->rowCount(), 4);
         QCOMPARE(line->position(), 0.);
         eval("dock.openPanel('export')");
+        QTRY_VERIFY(visibleItem("timelineTrack2"));
         press("timelineTrack2", 0.05);
         QCOMPARE(line->visual(), 2);
         QCOMPARE(line->selected(), 2);

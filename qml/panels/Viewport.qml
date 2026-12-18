@@ -15,6 +15,8 @@ Item {
     function zoomBy(amount) {
         editor.zoom = Math.max(fit/2, Math.min(Math.max(8,fit), factor * amount))
     }
+    readonly property size onScreen: Qt.size(photo.width * Screen.devicePixelRatio, photo.height * Screen.devicePixelRatio)
+    onOnScreenChanged: editor.timeline.player.setDisplaySize(onScreen)
     Item {
         id: stage
         anchors { top: parent.top; left: parent.left; right: parent.right; bottom: footer.top }
@@ -28,7 +30,8 @@ Item {
             anchors.fill: parent
             target: Qt.rect(photo.x, photo.y, photo.width, photo.height)
             visible: view.editor.hasPicture && !view.editor.timeline.pastEnd
-            frame: !view.editor.preview.hasFrame || (view.editor.showOriginal && !view.editor.timeline.visualTime)
+            frame: view.editor.timeline.player.hasFrame ? view.editor.timeline.player.frame
+                   : !view.editor.preview.hasFrame || (view.editor.showOriginal && !view.editor.timeline.visualTime)
                    ? view.editor.originalImage : view.editor.preview.frame
         }
         Item {
@@ -266,7 +269,8 @@ Item {
             BusyIndicator {
                 implicitWidth: 18; implicitHeight: 18
                 visible: running
-                running: view.editor.preview.rendering && !view.editor.showOriginal
+                running: view.editor.timeline.player.buffering
+                         || (view.editor.preview.rendering && !view.editor.showOriginal && !view.editor.timeline.playing)
             }
             SegmentedButton {
                 objectName: "comparison"

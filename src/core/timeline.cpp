@@ -4,25 +4,12 @@
 
 Timeline::Timeline(QObject *parent) : QAbstractListModel(parent)
 {
-    m_timer.setInterval(16);
-    connect(&m_timer, &QTimer::timeout, this, [this] {
-        moveTo(m_start + m_clock.elapsed() / 1000.);
-        if (position() >= duration()) pause();
-    });
-    connect(&m_audio, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) emit audioError();
-    });
-    // ffplay only reads its volume at launch, so a change during playback relaunches it
-    // at the playhead. The delay keeps a drag from relaunching on every step.
-    m_volumeTimer.setSingleShot(true);
-    m_volumeTimer.setInterval(120);
-    connect(&m_volumeTimer, &QTimer::timeout, this, [this] {
-        // Nothing to do once the audio track has ended before the timeline.
-        if (!playing() || m_audio.state() == QProcess::NotRunning) return;
-        m_audio.kill();
-        m_audio.waitForFinished(500);
-        startAudio();
-    });
+    // The window advances playback on every refresh. This keeps time while it is hidden.
+    m_timer.setInterval(100);
+    connect(&m_timer, &QTimer::timeout, this, &Timeline::advance);
+    connect(&m_player, &Player::audioFailed, this, &Timeline::audioError);
+    connect(&m_proxies, &Proxies::progressChanged, this, &Timeline::proxyProgressChanged);
+    connect(&m_proxies, &Proxies::ready, this, [this] { m_player.setPicture(playerPicture()); });
 }
 
 Timeline::~Timeline()
@@ -81,6 +68,7 @@ int Timeline::inputCount() const
 void Timeline::importSources(QList<Media::Source> sources, int keep, const QVariantList &tracks)
 {
     pause();
+    m_player.release();
     if (!keep) {
         beginResetModel();
         m_tracks.clear();
@@ -131,6 +119,14 @@ void Timeline::sync(const QVariantList &tracks)
         endInsertRows();
     }
     if (!changed) return;
+    QList<Proxies::Clip> clips;
+    for (int i = 0; i < rowCount(); ++i) {
+        if (!isMoving(i)) continue;
+        const int local = m_tracks[i].value("local").toInt();
+        clips.append({source(i).url.toLocalFile(), local, m_tracks[i].value("rate").toDouble(),
+                      m_tracks[i].value("seconds").toDouble(), source(i).pictures.value(local).size()});
+    }
+    m_proxies.setClips(clips);
     const int enabled = first("video", true);
     if (m_visual < 0 || m_visual >= count || (!m_tracks[m_visual].value("included").toBool() && enabled >= 0))
         m_visual = enabled >= 0 ? enabled : first("video", false);
@@ -139,6 +135,7 @@ void Timeline::sync(const QVariantList &tracks)
         || (m_tracks[m_selected].value("type") == "video" && m_selected != m_visual))
         m_selected = m_visual >= 0 ? m_visual : count ? 0 : -1;
     updateTiming();
+    m_player.setPicture(playerPicture());
     emit visualChanged();
     emit selectedChanged();
 }
@@ -151,6 +148,7 @@ void Timeline::select(int row)
     if (m_tracks[row].value("type") == "video" && row != m_visual) {
         m_visual = row;
         updateTiming();
+        m_player.setPicture(playerPicture());
         emit visualChanged();
     }
     emit selectedChanged();
@@ -250,6 +248,7 @@ void Timeline::seek(double seconds)
 {
     pause();
     moveTo(seconds);
+    m_player.release();
 }
 
 void Timeline::step(int frames)
@@ -260,10 +259,10 @@ void Timeline::step(int frames)
 
 void Timeline::pause()
 {
-    if (!playing()) return;
+    if (!m_playing) return;
+    m_playing = false;
     m_timer.stop();
-    m_volumeTimer.stop();
-    if (m_audio.state() != QProcess::NotRunning) m_audio.kill();
+    m_player.pause();
     emit playingChanged();
 }
 
@@ -272,29 +271,52 @@ void Timeline::setVolume(int percent)
     const int next = qBound(0, percent, 100);
     if (next == m_volume) return;
     m_volume = next;
+    m_player.setVolume(m_volume / 100.f);
     emit volumeChanged();
-    if (playing()) m_volumeTimer.start();
 }
 
-void Timeline::startAudio()
+bool Timeline::isMoving(int row) const
 {
-    const int audio = first("audio", true);
-    if (audio < 0 || m_audio.state() != QProcess::NotRunning) return;
-    m_audio.start("ffplay", {"-loglevel", "error", "-nodisp", "-autoexit", "-vn",
-        "-volume", QString::number(m_volume),
-        "-protocol_whitelist", "file,pipe", "-ss", QString::number(position(), 'f', 6),
-        "-ast", m_tracks[audio].value("local").toString(), source(audio).url.toLocalFile()});
+    const auto track = m_tracks.value(row);
+    return track.value("type") == "video" && !track.value("image").toBool();
+}
+
+Player::Picture Timeline::playerPicture() const
+{
+    if (!isMoving(m_visual)) return {};
+    const auto &track = m_tracks.at(m_visual);
+    return {source(m_visual).url.toLocalFile(), visualStream(), track.value("rate").toDouble(),
+            track.value("seconds").toDouble(), original().size(), visualProxy()};
+}
+
+QString Timeline::visualProxy() const
+{
+    return isMoving(m_visual) ? Proxies::find(source(m_visual).url.toLocalFile(), visualStream()) : QString();
+}
+
+Player::Sound Timeline::playerSound() const
+{
+    const int row = first("audio", true);
+    if (row < 0) return {};
+    const auto &track = m_tracks.at(row);
+    return {source(row).url.toLocalFile(), track.value("local").toInt(), track.value("seconds").toDouble()};
 }
 
 void Timeline::togglePlayback()
 {
     if (playing() || !duration()) { pause(); return; }
     if (position() >= duration()) moveTo(0);
-    startAudio();
-    m_start = position();
-    m_clock.start();
+    m_player.start(position(), playerPicture(), playerSound());
+    m_playing = true;
     m_timer.start();
     emit playingChanged();
+}
+
+void Timeline::advance()
+{
+    if (!m_playing) return;
+    moveTo(m_player.advance());
+    if (position() >= duration()) pause();
 }
 
 QString Timeline::timecode(double seconds) const

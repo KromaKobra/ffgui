@@ -17,11 +17,21 @@ their own duration. Stills span the timeline.
   keeps the current picture in view. The horizontal axis is time, so tracks
   with different frame rates stay aligned.
 - With the timeline focused, use Space to play or pause, and Left or Right
-  to step one frame. Audio-only timelines step by 10 milliseconds. The
-  preview plays the first included audio stream through `ffplay`.
+  to step one frame. Audio-only timelines step by 10 milliseconds. Playback
+  shows your edits and plays the first included audio stream. You can keep
+  adjusting the picture while it plays.
 - The volume slider in the timeline toolbar sets how loud playback is. It
-  never changes the exported audio. A change during playback takes effect
-  after a brief gap in the sound.
+  takes effect immediately and never changes the exported audio.
+- Some clips decode too slowly to play in real time, such as 4K video. The
+  editor builds a smaller preview copy of them in the background and shows
+  its progress in the status bar. Until it is ready, playback may skip or
+  wait for frames. Scrubbing shows the copy first, then the exact frame.
+  Exports always use the original file.
+- Preview copies take about 60 to 90 MB per minute of video. They live in
+  `~/.cache/ffgui/ffgui-images/proxies` on Linux and are safe to delete while
+  the editor is closed. Above 5 GB in total, the ones unused for longest are
+  removed. A clip of roughly 45 minutes or more at 30 fps would not fit, so
+  it gets no copy.
 - **Add media** stacks more files. Undo and Redo can remove and restore
   additions. Scroll vertically for more tracks. **View → Timeline** reopens
   the panel if closed.
