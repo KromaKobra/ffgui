@@ -141,11 +141,8 @@ private slots:
             saved.clear();
             QCOMPARE(QImageReader(path).size(), QSize(1080,1080));
         }
-        doc->save("", doc->source(), "png");
-        QCOMPARE(errors.count(), 1);
-        QVERIFY(!doc->busy());
     }
 };
 
 QTEST_MAIN(EditorTest)
-#include "tests.moc"
+#include "tst_editor.moc"

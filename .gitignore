@@ -1,1 +1,7 @@
+# Local builds and machine-specific Qt settings
 /build/
+/build-*/
+/cmake-build-*/
+/CMakeUserPresets.json
+*.user
+*.user.*

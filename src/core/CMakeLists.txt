@@ -1,0 +1,9 @@
+qt_add_qml_module(editor_core STATIC
+    URI FFgui.Core
+    SOURCES
+        document.cpp
+        document.h
+)
+
+target_include_directories(editor_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(editor_core PUBLIC Qt6::Gui Qt6::Qml)

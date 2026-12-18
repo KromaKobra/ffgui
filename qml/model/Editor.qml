@@ -1,5 +1,5 @@
 import QtQuick
-import FFgui
+import FFgui.Core
 
 Document {
     id: editor

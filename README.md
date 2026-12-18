@@ -1,81 +1,48 @@
 # FFgui Images
 
-A C++ and QML desktop image editor built with [Quilt](../quilt). Launch with
-`./run.sh`. The script configures CMake, builds the app and starts
-`build/ffgui-images`. The first build also compiles Quilt.
+A desktop image editor built with C++, Qt Quick and Quilt. Crop and adjust an
+image, inspect the resulting FFmpeg command and export a copy.
 
-![Editor with the demo portrait](preview.png)
+![FFgui Images showing a square crop and the inspector](docs/images/preview.png)
 
-## Requirements
+## Run locally
 
-- CMake 3.21+, C++17, Qt 6.8+ with Quick, Quick Controls, Quick Effects,
-  Quick Dialogs, Shader Tools and Qt Test (or configure with `-DBUILD_TESTING=OFF`).
-- The Quilt repository at `../quilt`. To use another location, run
-  `cmake -S . -B build -DQUILT_ROOT=/path/to/Quilt` once before running the script.
-- FFmpeg on PATH for export, with the encoder for the selected format.
-  Additional input formats depend on Qt's image plugins.
+Install CMake 3.21+, a C++17 compiler and Qt 6.8+ with Quick, Quick Controls,
+Quick Dialogs, Quick Effects, Shader Tools and Qt Test. Export also needs
+`ffmpeg` on your PATH with the encoder for the selected format.
 
-## Using the editor
-
-- **File → Open** starts at full resolution. The bundled [sample portrait](PORTRAIT.md)
-  opens with a square crop and a 1080 × 1080 output preset.
-- Drag a crop edge, corner or the interior. Scroll to zoom, middle-drag to
-  pan and double-click to fit. Use the chain button to lock the current ratio.
-  Custom takes a width-to-height multiplier.
-- Drag a field sideways to scrub it, click to type, or Alt+click to reset.
-  Changing either target dimension enables resizing. The target dimensions are
-  independent of the crop, so differing aspect ratios stretch the output.
-- Drag tabs to dock, split or detach panels. Use **View** to bring back a
-  closed panel or reset the layout. History groups a drag into one undo step.
-  Cancel returns to the opening settings. History lives in memory for the open file.
-- The eye and checkbox both toggle the corresponding operation. **Copy**
-  copies the command with full paths for a POSIX shell. **Run**, **Save as…**
-  and **Apply / Save** all prompt for an export destination. The app invokes
-  FFmpeg directly and commits the output only after successful encoding.
-  It refuses to overwrite the input file.
-- PNG, JPEG and WebP exports support the rectangular crop, flip, straighten,
-  scaling and basic color filters. Text, circle and grid are preview guides.
-  The histogram and eyedropper read the source. Qt Quick effects approximate
-  FFmpeg's color filters and require graphics acceleration for preview.
-
-## Code and verification
-
-`Main.qml` owns the window, menus, dialogs and dock layout. `Editor.qml`
-contains the shared settings, crop constraints, undo snapshots and filter
-graph. `document.cpp` handles file data, pixel sampling, the histogram,
-and asynchronous FFmpeg export. The four dock contents and toolbar have
-separate QML files.
+Place the Quilt checkout at `../quilt` and run the following from the project root.
 
 ```sh
-cmake -S . -B build
-cmake --build build --target ffgui-images editor-test editor_ui_qmllint --parallel 6
-ctest --test-dir build --output-on-failure
+./run.sh
 ```
 
-The tests run offscreen. Set `FFGUI_SCREENSHOTS=1` when running CTest to
-capture editor, alternate panel and compact window screenshots in the build
-directory. The export check skips if FFmpeg is unavailable.
+The first launch builds Quilt and the editor. If Quilt lives elsewhere, configure
+once with `cmake -S . -B build -DQUILT_ROOT=/path/to/quilt` before launching.
+Use `-DBUILD_TESTING=OFF` to build without Qt Test.
 
-## Quilt feedback
+## Repository layout
 
-- **Theme lifetime** — With a window-owned QuiltSpec, closing the app on
-  Qt 6.12.1 could crash in QuiltPart::restyle during item teardown while
-  reading QuiltMotion::springFrequency. The singleton in `EditorTheme.qml`
-  keeps the spec alive through window destruction. Quilt could guard the
-  theme token pointers during teardown and test closing a window with
-  disabled controls.
-- **DockPanel sizing** — The comment in DockPanel.qml suggests the content
-  fills the panel. A plain Item child actually started at zero size. The
-  explicit anchors in `Main.qml` fix it. An automatic content slot or a
-  corrected example would help.
-- **SegmentedButton** — Equal-width segments waste space for short labels
-  beside a long one. A content-width mode would let the aspect selector
-  use SegmentedButton directly. The current row uses six Quilt buttons.
-- **VectorField** — The built-in link toggle assigns to its own linked
-  property. Exposing a link edit signal and a controlled mode would allow
-  the lock, aspect preset and undo state to share a binding. This app uses
-  a separate Quilt IconButton beside the vector.
-- **Knob and tool icons** — An optional center value slot, stock crop,
-  transform and eyedropper glyphs, and an IconButton glyph-size property
-  would reduce customization code. The app supplies its own icon paths
-  and centered value label.
+```text
+.
+├── assets/                 Demo image used at startup
+├── docs/                   User guide, development notes and screenshots
+├── qml/                    FFgui module and application window
+│   ├── components/         Shared controls and tool rail
+│   ├── model/              Edit state, history and filter graph
+│   └── panels/             Viewport, histogram and history
+│       └── inspector/      Inspector layout and individual sections
+├── src/                    C++ entry point
+│   └── core/               FFgui.Core module and image document
+├── tests/                  Document and offscreen UI tests
+│   └── fixtures/           Test inputs
+├── CMakeLists.txt          Dependencies and application target
+└── run.sh                  Local build and launch
+```
+
+## Documentation
+
+- [Using the editor](docs/usage.md)
+- [Architecture, development and tests](docs/development.md)
+- [Quilt integration notes](docs/quilt.md)
+- [Sample image provenance](docs/portrait.md)
