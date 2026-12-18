@@ -14,3 +14,7 @@ add_test(NAME document COMMAND document-test)
 qt_add_executable(composition-test tst_composition.cpp)
 target_link_libraries(composition-test PRIVATE media_core Qt6::Test)
 add_test(NAME composition COMMAND composition-test)
+
+qt_add_executable(timeline-test tst_timeline.cpp)
+target_link_libraries(timeline-test PRIVATE editor_core Qt6::Test)
+add_test(NAME timeline COMMAND timeline-test)

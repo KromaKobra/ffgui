@@ -9,21 +9,23 @@ qt_add_qml_module(editor_ui STATIC
         model/Editor.qml
         model/Draft.qml
         model/Filters.js
-        components/Glyph.qml
-        components/ToolRail.qml
+        components/EncoderComboBox.qml
         panels/Histogram.qml
         panels/History.qml
         panels/Viewport.qml
         panels/inspector/InspectorPanel.qml
-        panels/inspector/CropSection.qml
+        panels/inspector/StreamSection.qml
+        panels/inspector/ResizeSection.qml
         panels/inspector/TransformSection.qml
         panels/inspector/StraightenSection.qml
-        panels/inspector/StreamsSection.qml
-        panels/inspector/MetadataSection.qml
-        panels/inspector/ExportSection.qml
-        panels/inspector/ResizeSection.qml
-        panels/inspector/FiltersSection.qml
-        panels/inspector/CommandSection.qml
+        panels/inspector/CropSection.qml
+        panels/inspector/DraftActions.qml
+        panels/inspector/AdjustmentsSection.qml
+        panels/export/ExportPanel.qml
+        panels/export/OutputSection.qml
+        panels/export/StreamsSection.qml
+        panels/export/MetadataSection.qml
+        panels/export/CommandSection.qml
 )
 
 target_include_directories(editor_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

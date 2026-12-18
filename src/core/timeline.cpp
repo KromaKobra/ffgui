@@ -74,6 +74,7 @@ void Timeline::importSources(QList<Media::Source> sources, int keep, const QVari
         beginResetModel();
         m_tracks.clear();
         m_visual = -1;
+        m_selected = -1;
         m_position = 0;
         endResetModel();
     }
@@ -122,17 +123,39 @@ void Timeline::sync(const QVariantList &tracks)
     const int enabled = first("video", true);
     if (m_visual < 0 || m_visual >= count || (!m_tracks[m_visual].value("included").toBool() && enabled >= 0))
         m_visual = enabled >= 0 ? enabled : first("video", false);
+    // A selected picture stays the one in the viewport. Other selections survive while their row exists.
+    if (m_selected < 0 || m_selected >= count
+        || (m_tracks[m_selected].value("type") == "video" && m_selected != m_visual))
+        m_selected = m_visual >= 0 ? m_visual : count ? 0 : -1;
     updateTiming();
     emit visualChanged();
+    emit selectedChanged();
 }
 
-void Timeline::selectVisual(int row)
+void Timeline::select(int row)
 {
-    if (row == m_visual || row < 0 || row >= rowCount() || m_tracks[row].value("type") != "video")
+    if (row == m_selected || row < 0 || row >= rowCount())
         return;
-    m_visual = row;
-    updateTiming();
-    emit visualChanged();
+    m_selected = row;
+    if (m_tracks[row].value("type") == "video" && row != m_visual) {
+        m_visual = row;
+        updateTiming();
+        emit visualChanged();
+    }
+    emit selectedChanged();
+}
+
+QVariantMap Timeline::selectedTrack() const
+{
+    QVariantMap track;
+    if (m_selected < 0)
+        return track;
+    const auto names = roleNames();
+    for (auto it = names.cbegin(); it != names.cend(); ++it) {
+        if (it.key() != Picture)
+            track.insert(QString::fromUtf8(it.value()), data(index(m_selected), it.key()));
+    }
+    return track;
 }
 
 void Timeline::updateTiming()

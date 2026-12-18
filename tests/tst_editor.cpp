@@ -46,11 +46,47 @@ class EditorTest : public QObject
         return nullptr;
     }
 
+    // Finds a visible item by its text, such as a dock tab title.
+    QQuickItem *visibleText(const QString &text, QQuickItem *parent = nullptr)
+    {
+        if (!parent)
+            parent = window->contentItem();
+        for (auto *child : parent->childItems()) {
+            if (!child->isVisible())
+                continue;
+            if (child->property("text").toString() == text)
+                return child;
+            if (auto *found = visibleText(text, child))
+                return found;
+        }
+        return nullptr;
+    }
+
+    void clickText(const QString &text)
+    {
+        auto *item = visibleText(text);
+        QVERIFY2(item, qPrintable(text));
+        click(item->mapToScene({item->width()/2, item->height()/2}).toPoint());
+    }
+
+    // Scrolls an inspector row into view, as a user would before clicking it.
+    void reveal(QQuickItem *item)
+    {
+        for (auto *parent = item->parentItem(); parent; parent = parent->parentItem()) {
+            if (parent->property("isQuiltInspector").toBool()) {
+                QMetaObject::invokeMethod(parent, "reveal", Q_ARG(QQuickItem *, item));
+                QTest::qWait(250);
+                return;
+            }
+        }
+    }
+
     void press(const QString &name, double x = 0.5)
     {
         auto *item = visibleItem(name);
         QVERIFY2(item, qPrintable(name));
         QVERIFY2(item->isEnabled(), qPrintable(name));
+        reveal(item);
         click(item->mapToScene({x * item->width(), item->height()/2}).toPoint());
     }
 
@@ -116,24 +152,41 @@ private slots:
         QVERIFY(dock);
         engine.globalObject().setProperty("doc", engine.newQObject(doc));
         engine.globalObject().setProperty("dock", engine.newQObject(dock));
-        QTRY_VERIFY_WITH_TIMEOUT(!doc->loading(), 10000);
         QTest::qWait(300);
-        capture("editor");
+
+        // The app starts empty and waits for the user to open something.
+        capture("empty");
+        QVERIFY(!doc->loading());
+        QCOMPARE(doc->timeline()->rowCount(), 0);
+        QVERIFY(eval("!doc.hasMedia && !doc.dirty && !doc.canUndo && !doc.canExport").toBool());
+        QVERIFY(visibleItem("openFirst"));
+        QVERIFY(!visibleItem("save")->isEnabled());
+        eval("dock.openPanel('export')");
+        QVERIFY(!visibleItem("exportButton")->isEnabled());
+
+        // The first file starts a clean project. The next one is stacked on it.
+        const auto still = QFINDTESTDATA("fixtures/sample.png");
+        loadMedia(still, true);
+        QCOMPARE(doc->timeline()->rowCount(), 1);
+        QVERIFY(!visibleItem("emptyState"));
+        QVERIFY(eval("doc.hasMedia && !doc.dirty && doc.history.length === 1 && doc.canExport").toBool());
+        loadMedia(still, true);
+        QCOMPARE(doc->timeline()->rowCount(), 2);
+        QVERIFY(eval("doc.dirty && doc.canUndo").toBool());
     }
 
     void init()
     {
-        eval("doc.load(doc.sample())");
-        QTRY_VERIFY_WITH_TIMEOUT(!doc->loading(), 10000);
+        loadMedia(QFINDTESTDATA("fixtures/sample.png"));
+        eval("dock.openPanel('inspector')");
         QTest::qWait(50);
     }
 
     void cropAndHistory()
     {
-        QVERIFY(eval("doc.tool === '' && !doc.dirty && doc.filters === ''").toBool());
+        QVERIFY(eval("!doc.cropping && !doc.pending && !doc.dirty && doc.filters === ''").toBool());
         QVERIFY(!visibleItem("crop"));
         QVERIFY(!visibleItem("cropSection"));
-        press("toolImage");
         press("cropButton");
         QVERIFY(visibleItem("crop"));
         QVERIFY(visibleItem("cropSection"));
@@ -173,38 +226,44 @@ private slots:
 
     void imageDraft()
     {
-        for (const auto &tool : {"Crop", "Resize", "Transform", "Straighten", "Color", "Text", "Eyedropper"})
-            QVERIFY(!visibleItem(QString("tool") + tool));
-        press("toolImage");
+        // The selected picture track shows image controls and adjustments together.
+        QVERIFY(eval("doc.pictureSelected && doc.timeline.selected === 0").toBool());
+        QVERIFY(visibleItem("streamSection"));
         QVERIFY(visibleItem("outW"));
+        QVERIFY(visibleItem("brightness"));
+        QVERIFY(!visibleItem("applyAction")->isEnabled());
         eval("doc.draft.output('outW', 420); doc.draft.update({turns: 1})");
         QVERIFY(eval("doc.displayW === 315 && doc.displayH === 420 && !doc.filters").toBool());
         QTest::qWait(250);
         capture("image");
+        QVERIFY(visibleItem("applyAction")->isEnabled());
         press("cropButton");
         QVERIFY(!visibleItem("outW"));
-        QVERIFY(!visibleItem("toolExport")->isEnabled());
+        QVERIFY(!visibleItem("brightness"));
         press("ratio4:5");
         press("cancelAction");
-        QVERIFY(eval("doc.tool === 'Image' && !doc.dirty && doc.displayW === 315").toBool());
+        QVERIFY(eval("!doc.cropping && !doc.dirty && doc.displayW === 315").toBool());
         press("cropButton");
         eval("doc.draft.resize(100,150)");
         press("applyAction");
-        QVERIFY(eval("doc.tool === 'Image' && doc.cursor === 1 && doc.resultW === 100 && doc.resultH === 150").toBool());
+        QVERIFY(eval("!doc.cropping && !doc.pending && doc.cursor === 1 && doc.resultW === 100 && doc.resultH === 150").toBool());
         QVERIFY(eval("doc.filters.startsWith('scale=420:315:flags=lanczos,transpose=clock,crop=100:150')").toBool());
         eval("doc.restore(0)");
-        press("toolImage");
         press("angleSlider", 0.8);
         QVERIFY(eval("doc.previewFilters.startsWith('rotate=') && doc.filters === ''").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
-        QVERIFY(eval("doc.tool === '' && doc.cursor === 0 && !doc.previewFilters").toBool());
+        QVERIFY(eval("!doc.pending && doc.cursor === 0 && !doc.previewFilters").toBool());
+        press("angleSlider", 0.8);
+        press("cancelAction");
+        QVERIFY(eval("!doc.pending && doc.draft.values.angle === 0").toBool());
     }
 
     void exportInspector()
     {
         if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
             QSKIP("FFmpeg unavailable");
-        press("toolExport");
+        clickText("Export");
+        QVERIFY(eval("dock.panel('export').isCurrent && !dock.panel('inspector').isCurrent").toBool());
         QVERIFY(!visibleItem("applyAction"));
         QVERIFY(eval("doc.state.format === 'png' && doc.state.streams.length === 1").toBool());
         QVERIFY(eval("doc.containers.length > 100 && doc.exportCommand.includes('-map 0:0')").toBool());
@@ -237,7 +296,7 @@ private slots:
         QVERIFY(!eval("doc.exportCommand.includes('title=demo')").toBool());
         eval("for (let i=0;i<20;i++) doc.change('Add', {metadata:doc.state.metadata.concat([{key:'key'+i,value:'abc',stream:-1}])})");
         QTest::qWait(100);
-        auto *inspector = visibleItem("properties");
+        auto *inspector = visibleItem("exportSettings");
         QVERIFY(inspector->property("contentHeight").toReal() > inspector->height());
         const auto point = inspector->mapToScene(QPointF(50, 80));
         QWheelEvent wheel(point, window->mapToGlobal(point.toPoint()), {}, {0, -600}, Qt::NoButton,
@@ -265,7 +324,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!doc->loading(), 10000);
         QCOMPARE(doc->pixels(), QSize(80,60));
         QCOMPARE(eval("doc.state.format").toString(), "mkv");
-        press("toolExport");
+        eval("dock.openPanel('export')");
         QVERIFY(visibleItem("codec2"));
         capture("streams");
         press("includeStream1");
@@ -327,7 +386,7 @@ private slots:
                      "-f", "lavfi", "-i", path == a ? "sine=f=330" : "sine=f=880",
                      "-t", "1", "-c:v", "ffv1", "-c:a", "pcm_s16le", path}), 0);
         }
-        loadMedia(a, true);
+        loadMedia(a);
         auto *line = doc->timeline();
         QCOMPARE(line->rowCount(), 2);
         QCOMPARE(line->frameCount(), 10);
@@ -348,7 +407,7 @@ private slots:
         QCOMPARE(line->rowCount(), 2);
         eval("doc.restore(doc.cursor+1)");
         QCOMPARE(line->rowCount(), 4);
-        press("toolExport");
+        eval("dock.openPanel('export')");
         press("includeStream1");
         press("includeStream2");
         eval("doc.setStream(0, {codec:'ffv1'})");
@@ -372,12 +431,57 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!doc->loading(), 15000);
         QCOMPARE(line->rowCount(), 4);
         QCOMPARE(line->position(), 0.);
+        eval("dock.openPanel('export')");
         press("timelineTrack2", 0.05);
         QCOMPARE(line->visual(), 2);
+        QCOMPARE(line->selected(), 2);
+        QVERIFY(eval("dock.panel('inspector').isCurrent").toBool());
         QVERIFY(frame().pixelColor(50,50).blue() > 200);
-        press("toolExport");
+        eval("dock.openPanel('export')");
         press("includeStream2");
         QCOMPARE(line->visual(), 0);
+        QCOMPARE(line->selected(), 0);
+    }
+
+    void selectionDrivesInspector()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("FFmpeg or ffprobe unavailable");
+        QTemporaryDir dir;
+        const auto clip = dir.filePath("clip.mkv");
+        QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=10",
+                 "-f", "lavfi", "-i", "sine=f=440", "-t", "1", "-c:v", "ffv1", "-c:a", "flac", clip}), 0);
+        loadMedia(clip);
+        auto *line = doc->timeline();
+        QCOMPARE(line->rowCount(), 2);
+        QVERIFY(visibleItem("outW"));
+
+        // An audio track shows its stream settings and keeps the picture in the viewport.
+        press("timelineTrack1", 0.05);
+        QCOMPARE(line->selected(), 1);
+        QCOMPARE(line->visual(), 0);
+        QVERIFY(visibleItem("streamSection"));
+        QVERIFY(!visibleItem("outW"));
+        QVERIFY(!visibleItem("brightness"));
+        QVERIFY(eval("!doc.pictureSelected && doc.hasPicture").toBool());
+        QCOMPARE(visibleItem("selectedCodec")->property("currentText").toString(), "copy");
+        capture("audioSelected");
+        press("includeSelected");
+        QVERIFY(!eval("doc.state.streams[1].included").toBool());
+        QVERIFY(!visibleItem("selectedCodec")->isEnabled());
+        press("includeSelected");
+
+        // An unapplied image change keeps the selection until it is applied or discarded.
+        press("timelineTrack0", 0.05);
+        QCOMPARE(line->selected(), 0);
+        press("angleSlider", 0.8);
+        QVERIFY(eval("!!doc.pending").toBool());
+        press("timelineTrack1", 0.05);
+        QCOMPARE(line->selected(), 0);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(eval("!doc.pending").toBool());
+        press("timelineTrack1", 0.05);
+        QCOMPARE(line->selected(), 1);
     }
 
     void audioAndImage()
@@ -387,12 +491,14 @@ private slots:
         QTemporaryDir dir;
         const auto audio = dir.filePath("sound.wav");
         QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-f", "lavfi", "-i", "sine=d=2", audio}), 0);
-        loadMedia(audio, true);
+        loadMedia(audio);
         auto *line = doc->timeline();
         QCOMPARE(line->rowCount(), 1);
         QCOMPARE(line->duration(), 2.);
         QVERIFY(!line->waveform().isNull());
-        QVERIFY(!visibleItem("toolImage")->isEnabled());
+        QVERIFY(visibleItem("streamSection"));
+        QVERIFY(!visibleItem("outW"));
+        QVERIFY(!visibleItem("cropButton"));
         press("timelineRuler", 0.75);
         QVERIFY(qAbs(line->position() - 1.5) < .01);
         capture("audio");
@@ -410,12 +516,15 @@ private slots:
         const auto still = QFINDTESTDATA("fixtures/sample.png");
         loadMedia(still, true);
         QCOMPARE(line->rowCount(), 2);
-        QVERIFY(visibleItem("toolImage")->isEnabled());
+        QCOMPARE(line->selected(), 0);
+        press("timelineTrack1", 0.05);
+        QVERIFY(visibleItem("outW"));
+        QVERIFY(qAbs(line->position() - 1.5) < .01);
         QCOMPARE(frame().size(), QSize(640,480));
         QCOMPARE(eval("doc.state.format").toString(), "mkv");
         const auto output = dir.filePath("illustrated.mkv");
         capture("illustrated");
-        eval("doc.selectTool('Image'); doc.draft.output('outW', 320); doc.draft.update({angle:3}); doc.apply()");
+        eval("doc.draft.output('outW', 320); doc.draft.update({angle:3}); doc.apply()");
         QVERIFY(eval("doc.filters.includes('scale=320:240') && doc.filters.includes('rotate=3')").toBool());
         exportTo(output);
         loadMedia(output);
@@ -429,8 +538,7 @@ private slots:
     {
         if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
             QSKIP("FFmpeg unavailable");
-        press("toolAdjustments");
-        QVERIFY(!visibleItem("applyAction"));
+        QVERIFY(!visibleItem("applyAction")->isEnabled());
         QVERIFY(!visibleItem("cropSection"));
         press("brightnessSlider", 0.6);
         const auto brightness = eval("doc.state.brightness").toNumber();
@@ -442,12 +550,10 @@ private slots:
         QVERIFY(edited != doc->originalImage());
         const auto pixel = edited.pixelColor(400, 400);
         QVERIFY(qAbs(pixel.red() - pixel.green()) < 3);
-        press("toolImage");
         press("cropButton");
         QVERIFY(visibleItem("crop"));
         QCOMPARE(frame(), edited);
         press("cancelAction");
-        press("toolAdjustments");
         QCOMPARE(visibleItem("brightness")->property("value").toDouble(), brightness);
         QVERIFY(eval("doc.filters.includes('hue=s=0') && !doc.filters.includes('crop')").toBool());
         press("comparison", 0.25);
@@ -455,7 +561,7 @@ private slots:
         press("comparison", 0.75);
         QCOMPARE(frame(), edited);
         capture("adjustments");
-        eval("doc.resetTool()");
+        press("resetAdjustments");
         QVERIFY(eval("!doc.state.grayscale && !doc.filters").toBool());
     }
 
@@ -463,12 +569,12 @@ private slots:
     {
         if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
             QSKIP("FFmpeg unavailable");
-        eval("doc.selectTool('Image'); doc.draft.update({angle: 15}); doc.refreshPreview()");
-        eval("doc.selectTool('Adjustments'); doc.update({brightness: 0.8}); doc.refreshPreview()");
+        eval("doc.draft.update({angle: 15}); doc.refreshPreview()");
+        eval("doc.cancel(); doc.update({brightness: 0.8}); doc.refreshPreview()");
         eval("doc.update({brightness: -0.8}); doc.refreshPreview(); doc.commit('Brightness')");
         waitForPreview();
         QVERIFY(frame().pixelColor(0,0).lightness() < 90);
-        eval("doc.selectTool('Image'); doc.draft.update({turns: 1}); doc.refreshPreview()");
+        eval("doc.draft.update({turns: 1}); doc.refreshPreview()");
         eval("doc.resetAll(); doc.refreshPreview()");
         QTest::qWait(350);
         QCOMPARE(frame(), doc->originalImage());
@@ -477,10 +583,10 @@ private slots:
 
     void panels()
     {
-        click({161, 83});
+        clickText("Histogram");
         QVERIFY(eval("dock.panel('histogram').isCurrent").toBool());
-        click({1113, 83});
-        QVERIFY(eval("dock.panel('history').isCurrent").toBool());
+        clickText("History");
+        QVERIFY(eval("dock.panel('history').isCurrent && !dock.panel('inspector').isCurrent").toBool());
         capture("panels");
         eval("dock.closePanel('history')");
         QVERIFY(!eval("dock.panel('history').isOpen").toBool());
@@ -494,9 +600,8 @@ private slots:
         QVERIFY(eval("dock.panel('inspector').isCurrent && dock.panel('viewport').isCurrent").toBool());
         QVERIFY(!eval("dock.panel('history').isPoppedOut").toBool());
         window->resize(870, 550);
-        QTest::qWait(200);
-        press("toolAdjustments");
-        QCOMPARE(eval("doc.tool").toString(), "Adjustments");
+        QTest::qWait(500);
+        QVERIFY(visibleItem("adjustmentsSection"));
         capture("compact");
         window->resize(1344,756);
 
@@ -506,18 +611,17 @@ private slots:
     {
         if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
             QSKIP("ffmpeg unavailable");
-        eval("doc.selectTool('Crop'); doc.draft.resize(600, 480); doc.draft.move(42, 30); doc.apply()");
+        eval("doc.startCrop(); doc.draft.move(0, 0); doc.draft.resize(500, 400); doc.draft.move(42, 30); doc.apply()");
         waitForPreview();
-        QCOMPARE(frame().size(), QSize(600, 480));
+        QCOMPARE(frame().size(), QSize(500, 400));
         QCOMPARE(frame().pixelColor(10,10), doc->originalImage().pixelColor(52,40));
-        eval("doc.selectTool('Image'); doc.draft.update({turns: 1}); doc.apply()");
-        eval("doc.selectTool('Image'); doc.draft.output('outW', 320); doc.apply()");
-        eval("doc.selectTool('Image'); doc.draft.update({angle: 3}); doc.apply()");
+        eval("doc.draft.update({turns: 1}); doc.apply()");
+        eval("doc.draft.output('outW', 320); doc.apply()");
+        eval("doc.draft.update({angle: 3}); doc.apply()");
         eval("doc.change('Brightness', {brightness: 0.12})");
         waitForPreview();
         const auto result = frame();
         QCOMPARE(result.size(), QSize(320, 400));
-        press("toolImage");
         press("cropButton");
         press("comparison", 0.25);
         QVERIFY(!visibleItem("crop"));

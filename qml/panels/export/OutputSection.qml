@@ -36,7 +36,7 @@ Section {
             Label {
                 objectName: "outputSuffix"
                 dim: true
-                text: "." + root.editor.state.format
+                text: root.editor.state.format ? "." + root.editor.state.format : ""
             }
         }
     }

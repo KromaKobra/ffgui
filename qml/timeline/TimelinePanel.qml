@@ -10,6 +10,8 @@ Item {
     required property bool canSelect
     required property bool canOpen
     signal addMedia()
+    // The user picked a different track to inspect.
+    signal trackSelected()
     readonly property real gutter: Math.min(154, Math.max(100, width * 0.22))
     readonly property real rail: Math.max(1, width - gutter - 12)
     readonly property bool timed: timeline.duration > 0
@@ -55,7 +57,7 @@ Item {
             Layout.leftMargin: 8
             font.family: "monospace"
             font.pixelSize: 11
-            text: panel.timed ? panel.timeline.timecode(panel.timeline.position) : "Still"
+            text: panel.timed ? panel.timeline.timecode(panel.timeline.position) : tracks.count ? "Still" : ""
         }
         Label {
             visible: panel.timed && panel.width > 370
@@ -149,7 +151,7 @@ Item {
             required property real clipDuration
             required property var picture
             readonly property bool audio: streamType === "audio"
-            readonly property bool selected: panel.timeline.visual === trackId
+            readonly property bool selected: panel.timeline.selected === trackId
             readonly property color ink: audio ? "#72ddca" : streamType === "video" ? "#85b6ff" : "#d8affa"
             objectName: "timelineTrack" + trackId
             width: tracks.width
@@ -219,8 +221,10 @@ Item {
                 cursorShape: Qt.PointingHandCursor
                 onPressed: event => {
                     panel.forceActiveFocus()
-                    if (panel.canSelect && row.streamType === "video")
-                        panel.timeline.selectVisual(row.trackId)
+                    if (panel.canSelect && !row.selected) {
+                        panel.timeline.select(row.trackId)
+                        panel.trackSelected()
+                    }
                     dragging = event.x >= panel.gutter
                     if (dragging) panel.scrub(event.x)
                 }

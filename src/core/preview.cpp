@@ -40,9 +40,9 @@ void Preview::crop(const QImage &original, const QRect &selection)
 }
 
 void Preview::request(const QUrl &source, const QString &filters, const QSize &size,
-                      const QString &tool, int stream, double seconds)
+                      const QString &phase, int stream, double seconds)
 {
-    const Request next{source, filters, size, tool, stream, seconds};
+    const Request next{source, filters, size, phase, stream, seconds};
     if (next == m_wanted && m_error.isEmpty())
         return;
     const bool render = !source.isEmpty() && (seconds > 0 || !filters.isEmpty());
@@ -87,8 +87,8 @@ void Preview::finish(bool ok)
     const auto error = m_process.readAllStandardError();
     const bool latest = m_running == m_wanted;
     // Keep a slider responsive even when edits arrive faster than FFmpeg.
-    // Never publish an intermediate frame from another tool or document.
-    const bool intermediate = m_rendering && m_running.tool == m_wanted.tool
+    // Never publish an intermediate frame from another editing phase or document.
+    const bool intermediate = m_rendering && m_running.phase == m_wanted.phase
                               && m_running.source == m_wanted.source && m_running.size == m_wanted.size
                               && m_running.stream == m_wanted.stream;
     if (ok && (latest || intermediate)

@@ -23,7 +23,7 @@ public:
     bool rendering() const { return m_rendering; }
     QString error() const { return m_error; }
     Q_INVOKABLE void request(const QUrl &source, const QString &filters, const QSize &size,
-                             const QString &tool, int stream, double seconds);
+                             const QString &phase, int stream, double seconds);
     Q_INVOKABLE void crop(const QImage &original, const QRect &selection);
 
 signals:
@@ -36,7 +36,7 @@ private:
         QUrl source;
         QString filters;
         QSize size;
-        QString tool;
+        QString phase;
         int stream = 0;
         double seconds = 0;
         bool operator==(const Request &other) const {

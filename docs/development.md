@@ -6,12 +6,11 @@ From the repository root, with the [dependencies](../README.md#run-locally) inst
 
 ```sh
 cmake -S . -B build
-cmake --build build --target ffgui-images editor-test document-test composition-test editor_ui_qmllint timeline_ui_qmllint --parallel 6
+cmake --build build --target ffgui-images editor-test document-test composition-test timeline-test editor_ui_qmllint timeline_ui_qmllint --parallel 6
 ctest --test-dir build --output-on-failure
 ```
 
-The default build places the executable and its sample file together in
-`build/`. The portrait stays on disk so Qt and FFmpeg can read the same path.
+The default build places the executable in `build/`.
 The QML language server and linter also look in `build/` for generated modules.
 
 - [Document tests](../tests/tst_document.cpp) run without a window. They
@@ -32,7 +31,11 @@ and metadata mapping without QML.
 Document submits a batch to Qt Concurrent. A watcher publishes the result
 on the UI thread only after every file has loaded. Document owns a
 [Timeline](../src/core/timeline.cpp) list model shared by the Export cards
-and the [timeline panel](../qml/timeline/TimelinePanel.qml). The model
+and the [timeline panel](../qml/timeline/TimelinePanel.qml). It tracks two
+rows. `selected` is the track the inspector shows and can be any stream.
+`visual` is the picture in the viewport. Selecting a picture moves both.
+Selecting audio leaves the viewport alone. [Timeline tests](../tests/tst_timeline.cpp)
+cover these rules without decoding media. The model
 keeps decoded images outside history snapshots and updates rows when the
 editor restores a snapshot. The playhead uses seconds. Video stepping
 uses the active stream's average rate, so frame numbers are estimates
@@ -47,14 +50,21 @@ owns the window, menus, dialogs and Quilt docks. It creates one
 detached panels.
 
 Editor extends [Document](../src/core/document.h) from `FFgui.Core`.
-The inspector loads the controls for one selected tool. Tool selection,
-comparison, zoom and crop guides stay outside the undo history.
+The [inspector](../qml/panels/inspector/InspectorPanel.qml) loads controls
+for the timeline's selected track: image controls and adjustments for a
+picture, stream settings for anything else, or the crop controls in crop
+mode. The [Export panel](../qml/panels/export/ExportPanel.qml) is a separate
+dock tab. Selection, crop mode, comparison, zoom and crop guides stay
+outside the undo history.
 
-- [Draft](../qml/model/Draft.qml) starts from the current output dimensions.
-  Apply appends a geometry operation to `state.steps` and records one snapshot.
-  Image applies resize, rotate, flip and straighten in order. Crop saves this draft while
-  editing a selection relative to it. Cancel restores the draft. Apply
-  commits both operations together.
+- [Draft](../qml/model/Draft.qml) starts from the current output dimensions
+  and is always live while a picture is selected. `Editor.pending` is the
+  unapplied geometry, or null. Apply appends it to `state.steps` and records
+  one snapshot. Image applies resize, rotate, flip and straighten in order.
+  `startCrop()` saves this draft while editing a selection relative to it.
+  Cancel restores the draft. Apply commits both operations together. The
+  draft restarts whenever the result size changes underneath it. The
+  timeline refuses a new selection while a draft or crop is pending.
 - [Filters.js](../qml/model/Filters.js) composes applied geometry in order,
   followed by persistent adjustments. The preview may include
   a trial operation. The crop draft uses a viewport overlay instead.
@@ -73,11 +83,12 @@ comparison, zoom and crop guides stay outside the undo history.
   [qml/CMakeLists.txt](../qml/CMakeLists.txt) and give it a
   `required property Editor editor`. Register its stable panel ID in
   Main's dock layout and View menu. Anchor its content to the dock panel.
-- **Add a tool** to [ToolRail](../qml/components/ToolRail.qml) and the
-  [inspector loader](../qml/panels/inspector/InspectorPanel.qml). For a
-  one-shot action, extend `Editor.action`, `Draft.start()` and `Draft.operation()`.
-  For persistent edits, add defaults in `Editor.initialState()` and extend
-  the filter graph. Call `change(label, patch)` for a single change, or
+- **Add picture controls** as a Section in
+  [qml/panels/inspector](../qml/panels/inspector/) and place it in the
+  `picture` component of the [inspector loader](../qml/panels/inspector/InspectorPanel.qml).
+  For geometry that previews before Apply, extend `Draft.start()` and
+  `Draft.operation()`. For persistent edits, add defaults in
+  `Editor.initialState()` and extend the filter graph. Call `change(label, patch)` for a single change, or
   `update(patch)` during a drag and `commit(label, accepted)` at the end.
 - **Add native functionality** in [src/core](../src/core/) and list new
   sources in its CMake file. Cover document behavior in the windowless

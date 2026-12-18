@@ -43,7 +43,6 @@ public:
     QVariantList containers() const;
     Q_INVOKABLE QStringList encoders(const QString &type) const;
 
-    Q_INVOKABLE QUrl sample() const;
     Q_INVOKABLE void open(const QUrl &file);
     Q_INVOKABLE void importFiles(const QList<QUrl> &files, const QVariantMap &previous);
     Q_INVOKABLE void chooseFormat(const QVariantMap &settings, const QString &container);

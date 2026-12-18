@@ -64,26 +64,12 @@ Section {
                     RowLayout {
                         enabled: card.included
                         Label { text: "Codec"; dim: true; Layout.preferredWidth: 72 }
-                        ComboBox {
-                            objectName: "codec" + card.trackId
+                        EncoderComboBox {
                             Layout.fillWidth: true
-                            value: card.codec
-                            readonly property string imageFormat: root.editor.state.fixedImage
-                                                                  ? root.editor.state.container : ""
-                            model: {
-                                const type = card.streamType
-                                if (type === "video" && imageFormat)
-                                    return ["auto"].concat(Array.from(root.editor.state.imageEncoders ?? []))
-                                const choices = Array.from(root.editor.encoders(type))
-                                if (choices.length) choices.unshift("auto")
-                                if (type !== "video") choices.unshift("copy")
-                                return choices
-                            }
-                            // Qt resets the index when the model changes, even if the
-                            // new model and value arrive in the same binding update.
-                            function syncCodec() { currentIndex = model.indexOf(value) }
-                            onModelChanged: Qt.callLater(syncCodec)
-                            onEdited: v => root.editor.setStream(card.trackId, {codec: v})
+                            editor: root.editor
+                            trackId: card.trackId
+                            streamType: card.streamType
+                            codec: card.codec
                         }
                     }
                 }

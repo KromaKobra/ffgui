@@ -8,7 +8,7 @@ import Quilt.Controls
 ApplicationWindow {
     id: window
     width: 1344; height: 756
-    minimumWidth: Math.max(760, dock.minimumWidth + 48)
+    minimumWidth: Math.max(760, dock.minimumWidth)
     minimumHeight: Math.max(466, dock.minimumHeight + 96)
     visible: true
     frameless: true
@@ -18,7 +18,6 @@ ApplicationWindow {
         Theme.spec = EditorTheme
         Theme.overrides = {surface:"#181b1f", control:"#242931", textSecondary:"#a9b1be",
                            accentInk:"#ffffff", border:"#2a3038"}
-        doc.load(doc.sample())
         Qt.callLater(() => dock.openPanel("viewport"))
     }
     Editor {
@@ -37,11 +36,6 @@ ApplicationWindow {
         onFailed: reason => {
             errorDialog.text = reason
             errorDialog.open()
-        }
-        onRequestTool: name => {
-            selectTool(tool === name ? "" : name)
-            dock.openPanel("viewport")
-            dock.openPanel("inspector")
         }
     }
     function openMedia(replace: bool) {
@@ -65,7 +59,7 @@ ApplicationWindow {
     FileDialog {
         id: saveDialog
         fileMode: FileDialog.SaveFile
-        title: doc.pending ? "Save current edits (" + doc.tool.toLowerCase() + " draft excluded)" : "Export"
+        title: doc.pending ? "Save applied edits (unapplied changes excluded)" : "Export"
         defaultSuffix: doc.state.format
         nameFilters: [doc.state.format.toUpperCase() + " (*." + doc.state.format + ")"]
         onAccepted: {
@@ -77,7 +71,7 @@ ApplicationWindow {
     MessageDialog {
         id: helpDialog
         title: "Using ffgui"
-        text: "Open files to stack tracks. Click or drag the timeline to scrub. Select a picture track to preview it.\n\nUse Image to resize, rotate, flip, straighten or crop. Apply to keep your changes or press Escape to cancel. Finish or cancel a crop before switching tools.\n\nAdjustments stay editable until export. Switch between Original and Edited to compare. Saving always uses applied edits.\n\nScroll to zoom, middle-drag to pan and double-click to fit. Drag a number to scrub or click to type."
+        text: "Open files to stack tracks. Click or drag the timeline to scrub. Click a track to show it in the Inspector. Picture tracks also appear in the viewport.\n\nFor a picture track, the Inspector can resize, rotate, flip, straighten or crop. Apply to keep these changes or press Escape to discard them. Adjustments stay editable until export. Switch between Original and Edited to compare.\n\nThe Export tab sets the container, streams, metadata and file name. Saving always uses applied edits.\n\nScroll to zoom, middle-drag to pan and double-click to fit. Drag a number to scrub or click to type."
     }
 
     menuBar: TitleBar {
@@ -94,7 +88,7 @@ ApplicationWindow {
             title: "Edit"
             Action { text: "Undo"; shortcut: StandardKey.Undo; enabled: doc.canUndo; onTriggered: doc.restore(doc.cursor-1) }
             Action { text: "Redo"; shortcut: StandardKey.Redo; enabled: doc.canRedo; onTriggered: doc.restore(doc.cursor+1) }
-            Action { text: "Reset edits"; enabled: !doc.cropping; onTriggered: doc.resetAll() }
+            Action { text: "Reset edits"; enabled: doc.hasMedia && !doc.cropping; onTriggered: doc.resetAll() }
             Action { text: "Copy FFmpeg command"; enabled: doc.canExport; onTriggered: Clipboard.copy(doc.exportCommand) }
         }
         Menu {
@@ -103,11 +97,12 @@ ApplicationWindow {
             Action { text: "Timeline"; onTriggered: dock.openPanel("timeline") }
             Action { text: "Histogram"; onTriggered: dock.openPanel("histogram") }
             Action { text: "Inspector"; onTriggered: dock.openPanel("inspector") }
+            Action { text: "Export"; onTriggered: dock.openPanel("export") }
             Action { text: "History"; onTriggered: dock.openPanel("history") }
             MenuSeparator {}
             Action { text: "Fit image"; shortcut: "Ctrl+0"; onTriggered: doc.zoom = 0 }
             Action { text: "Actual size"; shortcut: "Ctrl+1"; onTriggered: doc.zoom = 1 }
-            Action { text: "Show original"; shortcut: "Ctrl+\\";
+            Action { text: "Show original"; shortcut: "Ctrl+\\"; enabled: doc.hasPicture;
                      checkable: true; checked: doc.showOriginal; onTriggered: doc.showOriginal = !doc.showOriginal }
             Action { text: "Crop grid"; checkable: true; checked: doc.grid; onTriggered: doc.grid = !doc.grid }
             Action { text: "Reset layout"; onTriggered: dock.resetLayout() }
@@ -123,7 +118,7 @@ ApplicationWindow {
             x: 12; spacing: 6
             anchors.verticalCenter: parent.verticalCenter
             Label {
-                text: "ffgui — " + doc.fileName
+                text: doc.hasMedia ? "ffgui — " + doc.fileName : "ffgui"
                 textFormat: Text.PlainText
                 font.weight: Font.Medium
                 width: Math.min(implicitWidth, window.width-300)
@@ -155,30 +150,24 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: doc.tool !== ""
+        enabled: doc.cropping || !!doc.pending
         onActivated: doc.cancel()
-    }
-    ToolRail {
-        id: rail
-        editor: doc
-        enabled: !doc.loading
-        anchors { top: parent.top; bottom: parent.bottom; bottomMargin: 6 }
     }
     DockArea {
         id: dock
         objectName: "dock"
-        anchors { left: rail.right; leftMargin: 5; top: parent.top; right: parent.right; bottom: parent.bottom; bottomMargin: 6 }
+        anchors { fill: parent; bottomMargin: 6 }
         defaultLayout: ({row: [
             {column: [
                 {tabs: ["viewport", "histogram"], current: "viewport", size: 0.69},
                 {tabs: ["timeline"]}
             ]},
-            {tabs: ["inspector", "history"], current: "inspector", size: 0.258}
+            {tabs: ["inspector", "export", "history"], current: "inspector", size: 0.258}
         ]})
         DockPanel {
             panelId: "viewport"; title: "Viewport"; closable: false
             minimumWidth: 260; minimumHeight: 180
-            Viewport { anchors.fill: parent; editor: doc }
+            Viewport { anchors.fill: parent; editor: doc; onOpenMedia: window.openMedia(false) }
         }
         DockPanel {
             panelId: "timeline"; title: "Timeline"; area: Dock.Bottom
@@ -186,9 +175,11 @@ ApplicationWindow {
             TimelinePanel {
                 anchors.fill: parent
                 timeline: doc.timeline
-                canSelect: !doc.action && !doc.loading
+                // A pending draft or crop belongs to the current picture: finish it first.
+                canSelect: !doc.cropping && !doc.pending && !doc.loading
                 canOpen: !doc.busy && !doc.loading
                 onAddMedia: window.openMedia(false)
+                onTrackSelected: dock.openPanel("inspector")
             }
         }
         DockPanel {
@@ -199,6 +190,11 @@ ApplicationWindow {
             panelId: "inspector"; title: "Inspector"; area: Dock.Right
             minimumWidth: 330; minimumHeight: 200
             InspectorPanel { anchors.fill: parent; editor: doc; enabled: !doc.loading }
+        }
+        DockPanel {
+            panelId: "export"; title: "Export"; area: Dock.Right
+            minimumWidth: 330; minimumHeight: 200
+            ExportPanel { anchors.fill: parent; editor: doc; enabled: doc.hasMedia && !doc.loading }
         }
         DockPanel {
             panelId: "history"; title: "History"; area: Dock.Right; minimumWidth: 225
@@ -212,7 +208,7 @@ ApplicationWindow {
         Label {
             anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
             dim: true; font.pixelSize: 10
-            text: (doc.hasPicture ? doc.pixels.width + "×" + doc.pixels.height + " → " + doc.resultW + "×" + doc.resultH : "Audio")
+            text: !doc.hasMedia ? "No media" : (doc.hasPicture ? doc.pixels.width + "×" + doc.pixels.height + " → " + doc.resultW + "×" + doc.resultH : "Audio")
                   + "  ·  " + doc.state.format.toUpperCase() + "  ·  " + doc.fileSize
                   + "  ·  FFmpeg: " + (doc.busy ? "exporting…" : doc.preview.rendering ? "previewing…" : "idle")
         }

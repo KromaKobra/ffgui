@@ -19,6 +19,10 @@ class Timeline : public QAbstractListModel
     Q_PROPERTY(qint64 frame READ frame NOTIFY positionChanged)
     Q_PROPERTY(qint64 frameCount READ frameCount NOTIFY timingChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
+    // The track shown in the inspector. Any stream type can be selected.
+    Q_PROPERTY(int selected READ selected NOTIFY selectedChanged)
+    Q_PROPERTY(QVariantMap selectedTrack READ selectedTrack NOTIFY selectedChanged)
+    // The picture track shown in the viewport. Follows the selection when it is a picture.
     Q_PROPERTY(int visual READ visual NOTIFY visualChanged)
     Q_PROPERTY(int visualStream READ visualStream NOTIFY visualChanged)
     Q_PROPERTY(QUrl visualSource READ visualSource NOTIFY visualChanged)
@@ -37,7 +41,7 @@ public:
 
     void importSources(QList<Media::Source> sources, int keep, const QVariantList &tracks);
     Q_INVOKABLE void sync(const QVariantList &tracks);
-    Q_INVOKABLE void selectVisual(int row);
+    Q_INVOKABLE void select(int row);
     Q_INVOKABLE void seek(double seconds);
     Q_INVOKABLE void step(int frames);
     Q_INVOKABLE void togglePlayback();
@@ -49,6 +53,8 @@ public:
     qint64 frame() const;
     qint64 frameCount() const;
     bool playing() const { return m_timer.isActive(); }
+    int selected() const { return m_selected; }
+    QVariantMap selectedTrack() const;
     int visual() const { return m_visual; }
     int visualStream() const { return m_tracks.value(m_visual).value("local").toInt(); }
     QUrl visualSource() const;
@@ -63,6 +69,7 @@ signals:
     void timingChanged();
     void positionChanged();
     void visualChanged();
+    void selectedChanged();
     void playingChanged();
     void audioError();
 
@@ -74,6 +81,7 @@ private:
     QList<Media::Source> m_sources;
     QList<QVariantMap> m_tracks;
     int m_visual = -1;
+    int m_selected = -1;
     double m_duration = 0;
     double m_position = 0;
     double m_rate = 0;

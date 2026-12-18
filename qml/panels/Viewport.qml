@@ -7,6 +7,7 @@ import Quilt.Controls
 Item {
     id: view
     required property Editor editor
+    signal openMedia()
     readonly property var s: editor.draft.values
     readonly property real fit: !editor.hasPicture ? 1 : Math.max(0.001, Math.min((stage.width-32)/editor.displayW,
                                                           (stage.height-32)/editor.displayH))
@@ -32,7 +33,7 @@ Item {
         }
         Item {
             anchors.fill: parent
-            visible: !view.editor.hasPicture && !view.editor.loading
+            visible: view.editor.hasMedia && !view.editor.hasPicture && !view.editor.loading
             FrameView {
                 id: waveform
                 anchors.centerIn: parent
@@ -54,6 +55,24 @@ Item {
                 textFormat: Text.PlainText
             }
         }
+        Column {
+            objectName: "emptyState"
+            anchors.centerIn: parent
+            visible: !view.editor.hasMedia && !view.editor.loading
+            spacing: 12
+            Label {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Open an image, video or audio file to start"
+                dim: true
+            }
+            Button {
+                objectName: "openFirst"
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Open…"; iconName: "folder"; primary: true
+                enabled: !view.editor.busy
+                onClicked: view.openMedia()
+            }
+        }
         Item {
             id: photo
             width: view.editor.displayW * view.factor
@@ -69,7 +88,7 @@ Item {
             Item {
                 id: crop
                 objectName: "crop"
-                visible: view.editor.tool === "Crop" && !view.editor.showOriginal
+                visible: view.editor.cropping && !view.editor.showOriginal
                 x: view.s.x * view.factor
                 y: view.s.y * view.factor
                 width: view.s.w * view.factor
@@ -241,7 +260,8 @@ Item {
                 font.pixelSize: 11
                 dim: true
                 text: view.editor.displayW + " × " + view.editor.displayH
-                      + (!view.editor.showOriginal && view.editor.pending ? "    ·    " + view.editor.tool + " draft" : "")
+                      + (!view.editor.showOriginal && view.editor.pending
+                         ? "    ·    " + (view.editor.cropping ? "Crop" : "Image") + " draft" : "")
             }
             BusyIndicator {
                 implicitWidth: 18; implicitHeight: 18

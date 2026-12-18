@@ -4,14 +4,19 @@ import "Filters.js" as Filters
 
 Document {
     id: editor
+    // The app starts empty. Once media is open, the timeline always has at least one track.
+    readonly property bool hasMedia: source.toString() !== ""
     readonly property bool hasPicture: timeline.visual >= 0
-    property bool demo: true
-    property string tool: ""
+    // The inspector follows the timeline selection. Picture tracks get the image controls.
+    readonly property var selectedTrack: timeline.selectedTrack
+    readonly property bool pictureSelected: selectedTrack.streamType === "video"
+    // Crop is the one focused mode: it edits a selection on top of the Image draft.
+    property bool cropping: false
     property bool showOriginal: false
     property bool grid: true
     property real zoom: 0
+    // The Image draft, saved while cropping so Cancel can restore it.
     property var imageDraft: null
-    readonly property bool cropping: tool === "Crop"
     property string status: "Ready"
     property var history: []
     property int cursor: -1
@@ -19,9 +24,9 @@ Document {
     property var state: initialState()
     readonly property Draft draft: Draft { onValuesChanged: editor.showOriginal = false }
     readonly property Preview preview: Preview {}
-    readonly property bool action: ["Image", "Crop"].includes(tool)
-    readonly property var pending: action ? draft.operation(tool) : null
-    readonly property bool dirty: JSON.stringify(state) !== savedState
+    // The unapplied geometry change, or null. Image changes preview live until Apply.
+    readonly property var pending: pictureSelected ? draft.operation(cropping ? "Crop" : "Image") : null
+    readonly property bool dirty: hasMedia && JSON.stringify(state) !== savedState
     readonly property bool canUndo: !loading && !cropping && cursor > 0
     readonly property bool canRedo: !loading && !cropping && cursor + 1 < history.length
     readonly property int resultW: state.steps.length ? state.steps[state.steps.length-1].w : pixels.width
@@ -34,12 +39,16 @@ Document {
     readonly property url target: suggestedPath(state.name, state.format)
 
     // Only committed geometry goes into the export. Crop is an overlay on the
-    // current result. Other actions can audition their geometry before Apply.
+    // current result. The Image draft previews its geometry before Apply.
     readonly property string filters: Filters.graph(state, null)
     readonly property var trial: cropping ? imageDraft?.operation ?? null : pending
     readonly property string previewFilters: trial ? Filters.graph(state, trial) : filters
     readonly property int displayW: showOriginal ? pixels.width : trial ? trial.w : resultW
     readonly property int displayH: showOriginal ? pixels.height : trial ? trial.h : resultH
+    // Draft geometry is relative to the current result. When that size changes
+    // underneath it (another picture track, or undo), the draft no longer fits.
+    readonly property size draftBase: Qt.size(resultW, resultH)
+    onDraftBaseChanged: endDraft()
     onPreviewFiltersChanged: Qt.callLater(refreshPreview)
     onShowOriginalChanged: Qt.callLater(refreshPreview)
     onStateChanged: timeline.sync(state.streams)
@@ -52,12 +61,11 @@ Document {
     function refreshPreview() {
         const seekOriginal = showOriginal && timeline.visualTime > 0
         const size = seekOriginal ? pixels : Qt.size(trial ? trial.w : resultW, trial ? trial.h : resultH)
-        preview.request(timeline.visualSource, seekOriginal ? "" : previewFilters, size, tool,
-                        timeline.visualStream, timeline.visualTime)
+        preview.request(timeline.visualSource, seekOriginal ? "" : previewFilters, size,
+                        cropping ? "crop" : "edit", timeline.visualStream, timeline.visualTime)
     }
 
     signal requestSave()
-    signal requestTool(string name)
 
     function initialState() {
         return {name: "", format: "", steps: [], metadata: [], streams: [],
@@ -75,6 +83,15 @@ Document {
         streams[index] = Object.assign({}, streams[index], patch)
         change("Stream " + streams[index].index, {streams})
     }
+    // Encoders offered for one stream of the current container.
+    function encoderChoices(type) {
+        if (type === "video" && state.fixedImage)
+            return ["auto"].concat(Array.from(state.imageEncoders ?? []))
+        const choices = Array.from(encoders(type))
+        if (choices.length) choices.unshift("auto")
+        if (type !== "video") choices.unshift("copy")
+        return choices
+    }
     function editTag(index, patch) {
         const metadata = state.metadata.slice()
         metadata[index] = Object.assign({}, metadata[index], patch)
@@ -82,45 +99,46 @@ Document {
     }
     function load(file) { open(file) }
     function addFiles(files, replace = false) {
-        importFiles(files, replace || demo ? {} : state)
+        importFiles(files, replace || !hasMedia ? {} : state)
     }
     onImported: (appended, snapshot) => {
-        const previousTool = tool
-        tool = ""
+        cropping = false
         imageDraft = null
-        demo = source === sample() && !appended && timeline.inputCount() === 1
         if (!appended) {
             history = []
             cursor = -1
         }
         state = Object.assign(initialState(), snapshot)
-        draft.start(resultW, resultH)
+        endDraft()
         commit(appended ? "Add media" : "Open " + fileName)
         if (!appended) savedState = JSON.stringify(state)
-        if (previousTool === "Export" && appended) selectTool("Export")
         zoom = 0
         refreshPreview()
     }
-    function selectTool(name) {
-        if (cropping) return
-        if (name === "Crop")
-            imageDraft = {values: draft.values, operation: tool === "Image" ? pending : null}
-        tool = ""
+    // Leaves crop mode and starts a clean Image draft from the current result.
+    function endDraft() {
+        cropping = false
+        imageDraft = null
         showOriginal = false
-        const base = imageDraft?.operation
+        draft.start(resultW, resultH)
+    }
+    function startCrop() {
+        if (cropping || !pictureSelected) return
+        const base = pending
+        imageDraft = {values: draft.values, operation: base}
+        showOriginal = false
         draft.start(base ? base.w : resultW, base ? base.h : resultH)
-        tool = name
+        cropping = true
         status = "Ready"
     }
+    // In crop mode, returns to the Image draft. Otherwise discards the Image draft.
     function cancel() {
         if (!cropping) {
-            selectTool("")
+            endDraft()
             return
         }
         const values = imageDraft.values
-        tool = ""
-        imageDraft = null
-        selectTool("Image")
+        endDraft()
         draft.values = values
     }
     function apply() {
@@ -128,20 +146,18 @@ Document {
         if (!op) return
         if (cropping)
             preview.crop(originalImage, Qt.rect(draft.values.x, draft.values.y, op.w, op.h))
-        const label = tool + " · " + op.w + " × " + op.h
-        const returnToImage = cropping
+        const label = (cropping ? "Crop" : "Image") + " · " + op.w + " × " + op.h
         const steps = imageDraft?.operation ? [imageDraft.operation, op] : [op]
-        tool = ""
+        cropping = false
         imageDraft = null
         change(label, {steps: state.steps.concat(steps)})
-        if (returnToImage) selectTool("Image")
+        endDraft()
         zoom = 0
         status = label
     }
-    function resetTool() {
-        if (tool === "Adjustments")
-            change("Reset adjustments", {brightness: 0, contrast: 1, gamma: 1,
-                                         saturation: 1, hue: 0, grayscale: false})
+    function resetAdjustments() {
+        change("Reset adjustments", {brightness: 0, contrast: 1, gamma: 1,
+                                     saturation: 1, hue: 0, grayscale: false})
     }
     function update(patch) {
         showOriginal = false
@@ -160,19 +176,18 @@ Document {
     }
     function restore(index) {
         if (cropping || index < 0 || index >= history.length) return
-        if (action) selectTool("")
-        showOriginal = false
         state = history[index].data
         cursor = index
+        endDraft()
         status = history[index].label
     }
     function resetAll() {
         if (cropping || !history.length) return
-        selectTool("")
         const defaults = initialState()
         update({steps: [], brightness: defaults.brightness, contrast: defaults.contrast, gamma: defaults.gamma,
                 saturation: defaults.saturation, hue: defaults.hue, grayscale: defaults.grayscale})
         commit("Reset edits")
+        endDraft()
         zoom = 0
     }
 }

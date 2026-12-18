@@ -6,7 +6,13 @@ import Quilt.Controls
 Section {
     id: root
     required property Editor editor
-    title: editor.tool
+    objectName: "adjustmentsSection"
+    title: "Adjustments"
+    accessory: Button {
+        objectName: "resetAdjustments"
+        text: "Reset"; iconName: "reset"; horizontalPadding: 6; flat: true
+        onClicked: root.editor.resetAdjustments()
+    }
 
     component Adjustment: PropertyRow {
         id: row

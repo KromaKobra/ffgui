@@ -3,7 +3,6 @@
 
 #include <filesystem>
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QtConcurrentRun>
 #include <QFutureWatcher>
@@ -55,11 +54,6 @@ Document::~Document()
         m_process.kill();
         m_process.waitForFinished();
     }
-}
-
-QUrl Document::sample() const
-{
-    return QUrl::fromLocalFile(QCoreApplication::applicationDirPath() + "/portrait.png");
 }
 
 QString Document::fileSize() const

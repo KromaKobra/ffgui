@@ -3,7 +3,7 @@
 A desktop editor built with C++, Qt Quick and Quilt. Stack images, video and
 audio on a timeline, apply edits and export selected streams with FFmpeg.
 
-![FFgui Images with the demo portrait and image overview](docs/images/preview.png)
+![FFgui Images editing a photo](docs/images/preview.png)
 
 ## Run locally
 
@@ -27,14 +27,14 @@ Use `-DBUILD_TESTING=OFF` to build without Qt Test.
 
 ```text
 .
-├── assets/                 Demo image used at startup
 ├── docs/                   User guide, development notes and screenshots
 ├── qml/                    FFgui module and application window
-│   ├── components/         Shared controls and tool rail
+│   ├── components/         Shared controls
 │   ├── model/              Edit state, history and filter graph
 │   ├── timeline/           Timeline panel and shared frame renderer
 │   └── panels/             Viewport, histogram and history
-│       └── inspector/      Inspector layout and individual sections
+│       ├── inspector/      Controls for the selected timeline track
+│       └── export/         Output, streams, metadata and command
 ├── src/                    C++ entry point
 │   └── core/               Media library and FFgui.Core QML bridge
 ├── tests/                  Document and offscreen UI tests
@@ -48,4 +48,3 @@ Use `-DBUILD_TESTING=OFF` to build without Qt Test.
 - [Using the editor](docs/usage.md)
 - [Architecture, development and tests](docs/development.md)
 - [Quilt integration notes](docs/quilt.md)
-- [Sample image provenance](docs/portrait.md)

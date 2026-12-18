@@ -1,8 +1,8 @@
 # Using FFgui Images
 
 Choose **File → Open** to select one or more images, videos or audio files.
-The first import replaces the [demo portrait](portrait.md). Subsequent
-opens add tracks. **File → New timeline from files…** starts over.
+The editor starts empty. The first files you open start the timeline and
+later opens add tracks. **File → New timeline from files…** starts over.
 
 ## Timeline
 
@@ -11,16 +11,18 @@ its stream, both numbered from zero. For example, **1:0** means the first
 stream of the second file. All files start together. Shorter clips end at
 their own duration. Stills span the timeline.
 
-- Drag the playhead or click the ruler or a track to seek. Click a picture
-  track to choose the viewport preview. The horizontal axis is time, so
-  tracks with different frame rates stay aligned.
+- Drag the playhead or click the ruler or a track to seek. Clicking a track
+  also selects it. The **Inspector** shows the selected track. Selecting a
+  picture track also shows it in the viewport. Selecting an audio track
+  keeps the current picture in view. The horizontal axis is time, so tracks
+  with different frame rates stay aligned.
 - With the timeline focused, use Space to play or pause, and Left or Right
   to step one frame. Audio-only timelines step by 10 milliseconds. The
   preview plays the first included audio stream through `ffplay`.
 - **Add media** stacks more files. Undo and Redo can remove and restore
   additions. Scroll vertically for more tracks. **View → Timeline** reopens
   the panel if closed.
-- To combine two videos, open both and choose **Export**. Keep the video
+- To combine two videos, open both and open the **Export** tab. Keep the video
   from one file and the audio from the other. Switch off unwanted streams,
   which remain dimmed in the timeline. The export keeps each included
   stream separate. Choose a container that can hold them all.
@@ -29,31 +31,40 @@ their own duration. Stills span the timeline.
   track. File tags come from the first input. Each stream retains its own
   tags unless you remove them.
 
-## Image
+## Inspector
 
-**Image** combines resize, transform, straighten and crop. Set the target
-resolution, unlocking the ratio for independent width and height. Rotation
-in quarter turns comes after resizing, followed by horizontal and vertical
-flips. **Straighten** then rotates within the current bounds. Image edits
-and adjustments apply to all exported picture tracks.
+The Inspector follows the track selected in the timeline. Every track has a
+section that names its file and source codec. It also has an **Include in
+export** switch and an **Encoder** choice, which match the track's card in
+the Export tab. A picture track adds the image controls and adjustments
+above that section.
 
-Choose **Apply** or press Ctrl+Enter to commit one undo step. Cancel, Esc or
-switching tools discards a draft. Saving excludes unapplied changes.
+### Image changes
 
-Within **Image**, choose **Crop** to crop the current preview. Drag inside
-the boundary or move an edge or corner. Choose a preset or use the chain
-button to lock proportions. Custom uses width divided by height. The circle
-and thirds grid are guides only.
+**Resize**, **Transform** and **Straighten** change the picture's geometry.
+Set the target resolution, unlocking the ratio for independent width and
+height. Rotation in quarter turns comes after resizing, followed by
+horizontal and vertical flips. **Straighten** then rotates within the
+current bounds. Image changes and adjustments apply to all exported
+picture tracks.
 
-Finish the crop before switching tools. **Apply crop** keeps the crop and
-any pending Image changes together. **Cancel** or Esc restores the
-Image draft. Both return to the Image controls.
+The viewport previews geometry changes before you keep them. Choose
+**Apply changes** or press Ctrl+Enter to commit one undo step. **Discard**
+or Esc throws the draft away. Saving excludes unapplied changes. Apply or
+discard the draft before selecting another track.
 
-## Adjustments and comparison
+Choose **Crop…** to crop the current preview. Drag inside the boundary or
+move an edge or corner. Choose a preset or use the chain button to lock
+proportions. Custom uses width divided by height. The circle and thirds
+grid are guides only. **Apply crop** keeps the crop and any unapplied image
+changes together. **Cancel** or Esc restores the image draft. Both return
+to the image controls.
+
+### Adjustments and comparison
 
 **Adjustments** combines brightness, contrast, gamma, saturation, hue and
-grayscale. Changes stay editable across tools. **Reset adjustments** resets
-all six together. **Done** closes the inspector controls.
+grayscale. They apply as you edit and stay editable. **Reset** in the
+section header resets all six together.
 
 Drag numeric fields horizontally or click to type. Alt+click resets supported
 fields. Use **History** or Undo and Redo to revisit changes. **Edit → Reset edits**
@@ -65,6 +76,9 @@ describes the source pixels. Drag tabs to split or detach panels. The View
 menu reopens panels and resets their layout.
 
 ## Export
+
+The **Export** tab sits beside the Inspector and History. **View → Export**
+reopens it if it was closed.
 
 1. Under **Output**, open **Container** and type to narrow the list. Use the
    arrow keys and Enter to choose. The editor starts with the source format

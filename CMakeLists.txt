@@ -25,9 +25,6 @@ add_subdirectory(qml)
 qt_add_executable(ffgui-images src/main.cpp)
 target_link_libraries(ffgui-images PRIVATE editor_ui editor_uiplugin)
 
-# FFmpeg needs a local input file. Keep the demo beside the app and UI tests.
-configure_file(assets/portrait.png portrait.png COPYONLY)
-
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
