@@ -109,7 +109,7 @@ reopens it if it was closed.
 4. **Command** shows the command for the suggested destination. **Copy**
    copies it for a POSIX shell. Text tags in JPEG, PNG, WebP and TIFF use
    an additional Exiv2 step, included in the command.
-5. Use the fixed **Export** button to choose the final path. The header
-   **Save as…** uses the same settings. Choose a different file from the
+5. Use the fixed **Export** button to choose the final path. **File →
+   Save as…** uses the same settings. Choose a different file from the
    original. The editor writes one local file. Network and multi-file
    muxers listed by FFmpeg need a different destination outside the editor.

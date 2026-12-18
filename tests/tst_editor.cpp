@@ -160,7 +160,7 @@ private slots:
         QCOMPARE(doc->timeline()->rowCount(), 0);
         QVERIFY(eval("!doc.hasMedia && !doc.dirty && !doc.canUndo && !doc.canExport").toBool());
         QVERIFY(visibleItem("openFirst"));
-        QVERIFY(!visibleItem("save")->isEnabled());
+        QVERIFY(!visibleItem("undo")->isEnabled() && !visibleItem("redo")->isEnabled());
         eval("dock.openPanel('export')");
         QVERIFY(!visibleItem("exportButton")->isEnabled());
 
@@ -222,6 +222,11 @@ private slots:
         QVERIFY(eval("doc.canRedo && !doc.dirty && !doc.filters").toBool());
         eval("doc.restore(2)");
         QVERIFY(eval("doc.state.steps.length === 2").toBool());
+        press("undo");
+        QVERIFY(eval("doc.cursor === 1 && doc.state.steps.length === 1").toBool());
+        press("redo");
+        QVERIFY(eval("doc.cursor === 2 && doc.state.steps.length === 2").toBool());
+        QVERIFY(!visibleItem("redo")->isEnabled());
     }
 
     void imageDraft()
@@ -274,7 +279,6 @@ private slots:
         const auto position = button->mapToScene(QPointF());
         press("includeStream0");
         QVERIFY(!button->isEnabled());
-        QVERIFY(!visibleItem("save")->isEnabled());
         press("includeStream0");
         QVERIFY(button->isEnabled());
         press("container");

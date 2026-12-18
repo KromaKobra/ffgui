@@ -9,10 +9,10 @@ ApplicationWindow {
     id: window
     width: 1344; height: 756
     minimumWidth: Math.max(760, dock.minimumWidth)
-    minimumHeight: Math.max(466, dock.minimumHeight + 96)
+    minimumHeight: Math.max(430, dock.minimumHeight + 60)
     visible: true
     frameless: true
-    title: "ffgui — Image Editor (FFmpeg)"
+    title: "FFgui"
 
     Component.onCompleted: {
         Theme.spec = EditorTheme
@@ -116,37 +116,10 @@ ApplicationWindow {
             title: "Help"
             Action { text: "Using ffgui"; shortcut: "F1"; onTriggered: helpDialog.open() }
         }
-    }
-    header: Item {
-        height: 36
-        Row {
-            x: 12; spacing: 6
-            anchors.verticalCenter: parent.verticalCenter
-            Label {
-                text: doc.hasMedia ? "ffgui — " + doc.fileName : "ffgui"
-                textFormat: Text.PlainText
-                font.weight: Font.Medium
-                width: Math.min(implicitWidth, window.width-300)
-                elide: Text.ElideMiddle
-            }
-            Rectangle {
-                width: 5; height: 5; radius: 3
-                anchors.verticalCenter: parent.verticalCenter
-                color: Theme.palette.accent; visible: doc.dirty
-            }
-        }
-        Row {
-            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-            spacing: 6
-            IconButton { iconName: "undo"; tip: "Undo"; enabled: doc.canUndo; onClicked: doc.restore(doc.cursor-1) }
-            IconButton { iconName: "redo"; tip: "Redo"; enabled: doc.canRedo; onClicked: doc.restore(doc.cursor+1) }
-            Button { text: "Open…"; iconName: "folder"; enabled: !doc.busy && !doc.loading; onClicked: window.openMedia(false) }
-            Button {
-                objectName: "save"
-                text: "Save as…"; primary: true; enabled: doc.canExport
-                onClicked: doc.requestSave()
-            }
-        }
+        leading: [
+            IconButton { objectName: "undo"; iconName: "undo"; tip: "Undo"; enabled: doc.canUndo; onClicked: doc.restore(doc.cursor-1) },
+            IconButton { objectName: "redo"; iconName: "redo"; tip: "Redo"; enabled: doc.canRedo; onClicked: doc.restore(doc.cursor+1) }
+        ]
     }
     Shortcut {
         sequences: ["Ctrl+Return", "Ctrl+Enter"]
