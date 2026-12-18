@@ -17,7 +17,7 @@ ApplicationWindow {
         Theme.spec = EditorTheme
         Theme.overrides = {surface:"#181b1f", control:"#242931", textSecondary:"#a9b1be",
                            accentInk:"#ffffff", border:"#2a3038"}
-        doc.load(doc.sample(), true)
+        doc.load(doc.sample())
         Qt.callLater(() => dock.openPanel("viewport"))
     }
     Editor {
@@ -38,35 +38,21 @@ ApplicationWindow {
             errorDialog.open()
         }
         onRequestTool: name => {
-            if (name === "Export") { requestSave(); return }
+            selectTool(tool === name ? "" : name)
             dock.openPanel("viewport")
-            if (name === "Crop grid") {
-                grid = !grid
-                status = grid ? "Crop grid on" : "Crop grid off"
-                return
-            }
-            tool = name
-            if (name === "Eyedropper") {
-                status = "Click to copy a source color"
-                return
-            }
-            status = "Ready"
-            if (name === "Crop" && !state.crop) change("Enable crop", {crop: true})
-            if (name === "Resize" && !state.resize) change("Enable resize", {resize: true})
             dock.openPanel("inspector")
-            inspector.revealTool(name)
         }
     }
     FileDialog {
         id: openDialog
         title: "Open image"
         nameFilters: ["Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)", "All files (*)"]
-        onAccepted: { doc.load(selectedFile, false); dock.openPanel("viewport") }
+        onAccepted: { doc.load(selectedFile); dock.openPanel("viewport") }
     }
     FileDialog {
         id: saveDialog
         fileMode: FileDialog.SaveFile
-        title: "Export image"
+        title: doc.pending ? "Save current edits (" + doc.tool.toLowerCase() + " draft excluded)" : "Export image"
         defaultSuffix: doc.state.format
         nameFilters: [doc.state.format.toUpperCase() + " (*." + doc.state.format + ")"]
         onAccepted: {
@@ -78,7 +64,7 @@ ApplicationWindow {
     MessageDialog {
         id: helpDialog
         title: "Using ffgui"
-        text: "Drag the crop box or its edges. Scroll to zoom and middle-drag to pan. Double-click to fit.\n\nDrag panel tabs to rearrange or detach them. Use View to reopen panels or reset the layout.\n\nDrag a number to scrub, click to type, or Alt+click to reset. Cancel restores the opening settings. Save exports a copy through FFmpeg. Text, circle and grid guides are preview only."
+        text: "Choose a tool on the left. Apply a crop, resize, transform or straighten to keep it. Escape or switching tools discards the draft.\n\nAdjustments, color and text stay editable until export. Switch between Original and Edited to compare. Saving always uses applied edits.\n\nScroll to zoom, middle-drag to pan and double-click to fit. Drag a number to scrub or click to type."
     }
 
     menuBar: TitleBar {
@@ -86,7 +72,7 @@ ApplicationWindow {
             title: "File"
             Action { text: "Open…"; shortcut: StandardKey.Open; enabled: !doc.busy; onTriggered: openDialog.open() }
             Action { text: "Save as…"; shortcut: StandardKey.SaveAs; enabled: !doc.busy; onTriggered: doc.requestSave() }
-            Action { text: "Apply / Save"; shortcut: StandardKey.Save; enabled: !doc.busy; onTriggered: doc.requestSave() }
+            Action { text: "Save"; shortcut: StandardKey.Save; enabled: !doc.busy; onTriggered: doc.requestSave() }
             MenuSeparator {}
             Action { text: "Quit"; shortcut: "Ctrl+Q"; onTriggered: window.close() }
         }
@@ -94,7 +80,7 @@ ApplicationWindow {
             title: "Edit"
             Action { text: "Undo"; shortcut: StandardKey.Undo; enabled: doc.canUndo; onTriggered: doc.restore(doc.cursor-1) }
             Action { text: "Redo"; shortcut: StandardKey.Redo; enabled: doc.canRedo; onTriggered: doc.restore(doc.cursor+1) }
-            Action { text: "Reset edits"; onTriggered: doc.cancel() }
+            Action { text: "Reset edits"; onTriggered: doc.resetAll() }
             Action { text: "Copy FFmpeg command"; onTriggered: Clipboard.copy(doc.command(doc.filters, doc.target, false)) }
         }
         Menu {
@@ -106,6 +92,8 @@ ApplicationWindow {
             MenuSeparator {}
             Action { text: "Fit image"; shortcut: "Ctrl+0"; onTriggered: doc.zoom = 0 }
             Action { text: "Actual size"; shortcut: "Ctrl+1"; onTriggered: doc.zoom = 1 }
+            Action { text: "Show original"; shortcut: "Ctrl+\\";
+                     checkable: true; checked: doc.showOriginal; onTriggered: doc.showOriginal = !doc.showOriginal }
             Action { text: "Crop grid"; checkable: true; checked: doc.grid; onTriggered: doc.grid = !doc.grid }
             Action { text: "Reset layout"; onTriggered: dock.resetLayout() }
         }
@@ -123,7 +111,7 @@ ApplicationWindow {
                 text: "ffgui — " + doc.state.name
                 textFormat: Text.PlainText
                 font.weight: Font.Medium
-                width: Math.min(implicitWidth, window.width-50)
+                width: Math.min(implicitWidth, window.width-300)
                 elide: Text.ElideMiddle
             }
             Rectangle {
@@ -132,6 +120,28 @@ ApplicationWindow {
                 color: Theme.palette.accent; visible: doc.dirty
             }
         }
+        Row {
+            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+            spacing: 6
+            IconButton { iconName: "undo"; tip: "Undo"; enabled: doc.canUndo; onClicked: doc.restore(doc.cursor-1) }
+            IconButton { iconName: "redo"; tip: "Redo"; enabled: doc.canRedo; onClicked: doc.restore(doc.cursor+1) }
+            Button { text: "Open…"; iconName: "folder"; enabled: !doc.busy; onClicked: openDialog.open() }
+            Button {
+                objectName: "save"
+                text: "Save as…"; primary: true; enabled: !doc.busy
+                onClicked: doc.requestSave()
+            }
+        }
+    }
+    Shortcut {
+        sequences: ["Ctrl+Return", "Ctrl+Enter"]
+        enabled: !!doc.pending
+        onActivated: doc.apply()
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: doc.tool !== ""
+        onActivated: doc.selectTool("")
     }
     ToolRail {
         id: rail
@@ -158,7 +168,7 @@ ApplicationWindow {
         DockPanel {
             panelId: "inspector"; title: "Inspector"; area: Dock.Right
             minimumWidth: 330; minimumHeight: 200
-            InspectorPanel { anchors.fill: parent; id: inspector; editor: doc }
+            InspectorPanel { anchors.fill: parent; editor: doc }
         }
         DockPanel {
             panelId: "history"; title: "History"; area: Dock.Right; minimumWidth: 225
@@ -174,7 +184,7 @@ ApplicationWindow {
             dim: true; font.pixelSize: 10
             text: doc.pixels.width + "×" + doc.pixels.height + " → " + doc.resultW + "×" + doc.resultH
                   + "  ·  " + doc.state.format.toUpperCase() + "  ·  " + doc.fileSize
-                  + "  ·  FFmpeg: " + (doc.busy ? "exporting…" : "idle")
+                  + "  ·  FFmpeg: " + (doc.busy ? "exporting…" : doc.preview.rendering ? "previewing…" : "idle")
         }
         Label {
             anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }

@@ -11,6 +11,7 @@ class Document : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QUrl source READ source NOTIFY loaded)
+    Q_PROPERTY(QImage originalImage READ originalImage NOTIFY loaded)
     Q_PROPERTY(QSize pixels READ pixels NOTIFY loaded)
     Q_PROPERTY(QString fileName READ fileName NOTIFY loaded)
     Q_PROPERTY(QString fileSize READ fileSize NOTIFY loaded)
@@ -21,6 +22,7 @@ public:
     explicit Document(QObject *parent = nullptr);
     ~Document() override;
     QUrl source() const { return m_source; }
+    QImage originalImage() const { return m_image; }
     QSize pixels() const { return m_image.size(); }
     QString fileName() const { return m_source.fileName(); }
     QString fileSize() const;

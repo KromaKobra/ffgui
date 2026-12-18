@@ -1,14 +1,14 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Effects
+import QtQuick.Layouts
 import Quilt.Controls
 
 Item {
     id: view
     required property Editor editor
-    readonly property var s: editor.state
-    readonly property real fit: Math.max(0.001, Math.min((stage.width-32)/editor.pixels.width,
-                                                          (stage.height-32)/editor.pixels.height))
+    readonly property var s: editor.draft.values
+    readonly property real fit: Math.max(0.001, Math.min((stage.width-32)/editor.displayW,
+                                                          (stage.height-32)/editor.displayH))
     readonly property real factor: editor.zoom || fit
     function zoomBy(amount) {
         editor.zoom = Math.max(fit/2, Math.min(Math.max(8,fit), factor * amount))
@@ -20,10 +20,18 @@ Item {
         WheelHandler {
             onWheel: event => view.zoomBy(Math.pow(1.15, event.angleDelta.y / 120))
         }
+        FrameView {
+            id: image
+            objectName: "imageFrame"
+            anchors.fill: parent
+            target: Qt.rect(photo.x, photo.y, photo.width, photo.height)
+            frame: view.editor.showOriginal || !view.editor.preview.hasFrame
+                   ? view.editor.originalImage : view.editor.preview.frame
+        }
         Item {
             id: photo
-            width: view.editor.pixels.width * view.factor
-            height: view.editor.pixels.height * view.factor
+            width: view.editor.displayW * view.factor
+            height: view.editor.displayH * view.factor
             property real panX: 0
             property real panY: 0
             function bound(offset, limit) { return Math.sign(offset) * Math.min(Math.abs(offset), Math.max(0, limit/2)) }
@@ -32,43 +40,10 @@ Item {
             onWidthChanged: panX = 0
             onHeightChanged: panY = 0
 
-            Rectangle {
-                anchors.fill: parent
-                clip: true
-                color: "black"
-                Image {
-                    id: image
-                    anchors.fill: parent
-                    source: view.editor.source
-                    autoTransform: true
-                    cache: false
-                    smooth: true
-                    mipmap: true
-                    rotation: view.s.angle
-                    mirror: view.s.flipX
-                    mirrorVertically: view.s.flipY
-                    layer.enabled: view.s.adjustments || view.s.colors || view.s.grayscale
-                    layer.effect: MultiEffect {
-                        brightness: view.s.adjustments ? view.s.brightness : 0
-                        contrast: view.s.adjustments ? view.s.contrast-1 : 0
-                        saturation: view.s.grayscale ? -1 : view.s.colors ? view.s.saturation-1 : 0
-                    }
-                }
-                Text {
-                    anchors.centerIn: parent
-                    text: view.editor.caption
-                    textFormat: Text.PlainText
-                    font.pixelSize: Math.max(12, parent.height/14)
-                    color: "white"
-                    style: Text.Outline
-                    styleColor: "#80000000"
-                }
-            }
-
             Item {
                 id: crop
                 objectName: "crop"
-                visible: view.s.crop
+                visible: view.editor.tool === "Crop" && !view.editor.showOriginal
                 x: view.s.x * view.factor
                 y: view.s.y * view.factor
                 width: view.s.w * view.factor
@@ -167,14 +142,12 @@ Item {
                 forceActiveFocus()
                 if (picking && event.button === Qt.LeftButton) {
                     gesture = "pick"
-                    const pt = mapToItem(image, event.x, event.y)
-                    const x = Math.floor(pt.x/view.factor), y = Math.floor(pt.y/view.factor)
-                    if (pt.x < 0 || pt.y < 0 || pt.x >= image.width || pt.y >= image.height) return
-                    const color = view.editor.sampleColor(view.s.flipX ? view.editor.pixels.width-1-x : x,
-                                                          view.s.flipY ? view.editor.pixels.height-1-y : y)
+                    const pt = mapToItem(photo, event.x, event.y)
+                    const color = image.sample(pt.x / photo.width, pt.y / photo.height)
                     if (color) {
                         Clipboard.copy(color)
-                        view.editor.status = "Copied source color " + color
+                        view.editor.pickedColor = color
+                        view.editor.status = "Copied " + color
                     }
                     return
                 }
@@ -186,7 +159,7 @@ Item {
             onPositionChanged: event => {
                 if (!pressed || !initial || gesture === "pick") return
                 const dx = (event.x-start.x)/view.factor, dy = (event.y-start.y)/view.factor
-                const doc = view.editor, s = initial
+                const doc = view.editor.draft, s = initial
                 if (gesture === "pan") {
                     photo.panX = photo.bound(pan.x + event.x-start.x, photo.width-stage.width)
                     photo.panY = photo.bound(pan.y + event.y-start.y, photo.height-stage.height)
@@ -203,34 +176,71 @@ Item {
                 let h = s.h + (top ? -dy : vert ? dy : 0)
                 if (s.ratio && (!horiz || (vert && Math.abs(dy*s.ratio) > Math.abs(dx)))) w = h*s.ratio
                 const dims = doc.size(Math.max(1,w), Math.max(1,h), s.ratio,
-                                      left ? s.x+s.w : doc.pixels.width-s.x,
-                                      top ? s.y+s.h : doc.pixels.height-s.y)
+                                      left ? s.x+s.w : doc.width-s.x,
+                                      top ? s.y+s.h : doc.height-s.y)
                 doc.update({x: s.x + (left ? s.w-dims[0] : 0), y: s.y + (top ? s.h-dims[1] : 0),
                             w: dims[0], h: dims[1]})
             }
-            onReleased: {
-                if (initial && gesture !== "pan") view.editor.commit(gesture === "move" ? "Move crop" : "Resize crop")
+            onReleased: initial = null
+            onCanceled: {
+                if (initial && gesture !== "pan") view.editor.draft.values = initial
                 initial = null
             }
-            onCanceled: { if (initial) view.editor.state = initial; initial = null }
             onDoubleClicked: view.editor.zoom = 0
         }
-        Button {
-            x: 12; y: parent.height-height-12
-            text: view.editor.zoom ? Math.round(view.factor*100) + "%  ·  Fit" : "Fit  ·  100%"
-            onClicked: view.editor.zoom = view.editor.zoom ? 0 : 1
-            font.pixelSize: 11
+        Rectangle {
+            anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: 12 }
+            width: Math.min(parent.width - 24, message.implicitWidth + 24)
+            height: message.height + 12
+            visible: message.text !== ""
+            color: "#ef1c2129"; radius: 6
+            Label {
+                id: message
+                anchors.centerIn: parent
+                width: parent.width - 24
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: view.editor.showOriginal ? "Original image" : view.editor.preview.error
+                color: view.editor.showOriginal ? Theme.palette.text : Theme.palette.error
+            }
         }
     }
     Item {
         id: footer
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: 28
+        height: 40
         Rectangle { width: parent.width; height: 1; color: Theme.palette.border }
-        Label {
-            anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
-            dim: true; font.pixelSize: 10
-            text: "Input: " + view.editor.fileName + " (" + view.editor.pixels.width + "×" + view.editor.pixels.height + ")"
+        RowLayout {
+            anchors { fill: parent; leftMargin: 12; rightMargin: 12 }
+            spacing: 6
+            Button {
+                objectName: "fit"
+                text: view.editor.zoom ? Math.round(view.factor*100) + "%  ·  Fit" : "Fit  ·  100%"
+                onClicked: view.editor.zoom = view.editor.zoom ? 0 : 1
+                font.pixelSize: 11
+            }
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                font.pixelSize: 11
+                dim: true
+                text: view.editor.displayW + " × " + view.editor.displayH
+                      + (!view.editor.showOriginal && view.editor.pending ? "    ·    " + view.editor.tool + " draft" : "")
+            }
+            BusyIndicator {
+                implicitWidth: 18; implicitHeight: 18
+                visible: running
+                running: view.editor.preview.rendering && !view.editor.showOriginal
+            }
+            SegmentedButton {
+                objectName: "comparison"
+                Layout.preferredWidth: 148
+                Layout.minimumWidth: 122
+                model: ["Original", "Edited"]
+                value: view.editor.showOriginal ? "Original" : "Edited"
+                onEdited: v => view.editor.showOriginal = v === "Original"
+            }
         }
     }
 }

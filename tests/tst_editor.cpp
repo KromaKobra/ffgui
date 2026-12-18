@@ -1,4 +1,6 @@
 #include "document.h"
+#include "preview.h"
+
 #include <QImageReader>
 
 #include <QQmlApplicationEngine>
@@ -29,6 +31,43 @@ class EditorTest : public QObject
         QTest::qWait(180);
     }
 
+    QQuickItem *visibleItem(const QString &name, QQuickItem *parent = nullptr)
+    {
+        if (!parent)
+            parent = window->contentItem();
+        for (auto *child : parent->childItems()) {
+            if (!child->isVisible())
+                continue;
+            if (child->objectName() == name)
+                return child;
+            if (auto *found = visibleItem(name, child))
+                return found;
+        }
+        return nullptr;
+    }
+
+    void press(const QString &name, double x = 0.5)
+    {
+        auto *item = visibleItem(name);
+        QVERIFY2(item, qPrintable(name));
+        QVERIFY2(item->isEnabled(), qPrintable(name));
+        click(item->mapToScene({x * item->width(), item->height()/2}).toPoint());
+    }
+
+    QImage frame()
+    {
+        return visibleItem("imageFrame")->property("frame").value<QImage>();
+    }
+
+    void waitForPreview()
+    {
+        QCoreApplication::processEvents();
+        auto *preview = doc->findChild<Preview *>();
+        QVERIFY(preview);
+        QTRY_VERIFY_WITH_TIMEOUT(!preview->rendering(), 10000);
+        QVERIFY2(preview->error().isEmpty(), qPrintable(preview->error()));
+    }
+
     void capture(const QString &name)
     {
         if (qEnvironmentVariableIsSet("FFGUI_SCREENSHOTS"))
@@ -53,48 +92,140 @@ private slots:
         capture("editor");
     }
 
+    void init()
+    {
+        eval("doc.load(doc.sample())");
+        QTest::qWait(50);
+    }
+
     void cropAndHistory()
     {
-        QVERIFY(doc->pixels().isValid());
-        QCOMPARE(doc->channels().size(), 4);
-        const int x = eval("doc.state.x").toInt();
+        QVERIFY(eval("doc.tool === '' && !doc.dirty && doc.filters === ''").toBool());
+        QVERIFY(!visibleItem("crop"));
+        QVERIFY(!visibleItem("cropSection"));
+        press("toolCrop");
+        QVERIFY(visibleItem("crop"));
+        QVERIFY(visibleItem("cropSection"));
+        QVERIFY(!visibleItem("brightness"));
+        const int x = eval("doc.draft.values.x").toInt();
         QTest::mousePress(window, Qt::LeftButton, {}, {530, 400});
         QTest::mouseMove(window, {550, 408});
         QTest::mouseMove(window, {580, 415});
         QTest::mouseRelease(window, Qt::LeftButton, {}, {580, 415});
-        QVERIFY(eval("doc.state.x").toInt() > x);
-        QCOMPARE(eval("doc.cursor").toInt(), 1);
+        QVERIFY(eval("doc.draft.values.x").toInt() > x);
+        press("ratio1:1");
+        press("circle");
+        QVERIFY(eval("doc.draft.values.w === doc.draft.values.h && doc.draft.values.circle").toBool());
+        QVERIFY(eval("doc.cursor === 0 && !doc.dirty && doc.filters === ''").toBool());
+        capture("crop");
+        press("applyAction");
+        QVERIFY(!visibleItem("crop"));
+        QVERIFY(eval("doc.cursor === 1 && doc.dirty && doc.filters.startsWith('crop=')").toBool());
+        QVERIFY(eval("doc.resultW === doc.resultH && doc.resultW < doc.pixels.width").toBool());
+        const auto first = doc->property("filters");
+        if (!QStandardPaths::findExecutable("ffmpeg").isEmpty()) {
+            waitForPreview();
+            capture("applied");
+        }
+        press("toolCrop");
+        eval("doc.draft.move(1e5,1e5); doc.draft.resize(1e5,1e5)");
+        QVERIFY(eval("doc.draft.values.x + doc.draft.values.w <= doc.resultW").toBool());
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(eval("doc.state.steps.length === 2 && doc.cursor === 2").toBool());
+        eval("doc.restore(1)");
+        QCOMPARE(doc->property("filters"), first);
         eval("doc.restore(0)");
-        QCOMPARE(eval("doc.state.x").toInt(), x);
-        QVERIFY(eval("doc.canRedo").toBool());
-        click({1160, 309});
-        QVERIFY(!eval("doc.state.circle").toBool());
-        QVERIFY(!eval("doc.canRedo").toBool());
-        click({1214, 180});
-        QCOMPARE(eval("doc.state.aspect").toString(), "4:5");
-        QVERIFY(eval("Math.abs(doc.state.w - doc.state.h * 0.8) < 1").toBool());
+        QVERIFY(eval("doc.canRedo && !doc.dirty && !doc.filters").toBool());
+        eval("doc.restore(2)");
+        QVERIFY(eval("doc.state.steps.length === 2").toBool());
     }
 
-    void inspector()
+    void exclusiveTools()
     {
-        auto section = window->findChild<QQuickItem *>("cropSection");
-        QVERIFY(section);
-        click({1060,154});
-        QVERIFY(!section->property("expanded").toBool());
-        click({1060,154});
-        QVERIFY(section->property("expanded").toBool());
-        // Changing the angle from the slider updates the dial and command.
-        click({1260,272});
-        QVERIFY(eval("doc.state.angle !== 0 && doc.filters.includes('rotate=')").toBool());
-        click({1313,272});
-        QCOMPARE(eval("doc.state.angle").toInt(), 0);
-        click({1035,523});
-        QVERIFY(!eval("doc.state.crop").toBool());
-        click({1322,523});
-        QVERIFY(eval("doc.state.crop").toBool());
-        eval("doc.move(1e5, 1e5); doc.resize(1e5, 1e5)");
-        QVERIFY(eval("doc.state.x + doc.state.w <= doc.pixels.width && doc.state.y + doc.state.h <= doc.pixels.height").toBool());
-        eval("doc.commit('Bounds')");
+        press("toolCrop");
+        press("ratio4:5");
+        press("toolResize");
+        QVERIFY(visibleItem("outW"));
+        QVERIFY(!visibleItem("cropSection"));
+        eval("doc.draft.output('outW', 420)");
+        QVERIFY(eval("doc.displayW === 420 && doc.displayH === 315 && !doc.filters").toBool());
+        press("cancelAction");
+        QVERIFY(eval("doc.tool === '' && !doc.dirty").toBool());
+        press("toolTransform");
+        eval("doc.draft.update({turns: 1})");
+        QVERIFY(eval("doc.displayW === doc.pixels.height && doc.resultW === doc.pixels.width").toBool());
+        press("toolStraighten");
+        press("angleSlider", 0.8);
+        QVERIFY(eval("doc.previewFilters.startsWith('rotate=') && doc.filters === ''").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(eval("doc.tool === '' && doc.cursor === 0 && !doc.previewFilters").toBool());
+        press("toolExport");
+        QVERIFY(!visibleItem("applyAction"));
+        QVERIFY(!visibleItem("angleSlider"));
+    }
+
+    void liveAdjustments()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            QSKIP("FFmpeg unavailable");
+        press("toolAdjustments");
+        QVERIFY(!visibleItem("applyAction"));
+        QVERIFY(!visibleItem("cropSection"));
+        press("brightnessSlider", 0.6);
+        const auto brightness = eval("doc.state.brightness").toNumber();
+        QVERIFY(brightness > 0);
+        press("toolColor");
+        QVERIFY(!visibleItem("brightness"));
+        press("grayscale");
+        waitForPreview();
+        const auto edited = frame();
+        QVERIFY(edited != doc->originalImage());
+        const auto pixel = edited.pixelColor(400, 400);
+        QVERIFY(qAbs(pixel.red() - pixel.green()) < 3);
+        press("toolCrop");
+        QVERIFY(visibleItem("crop"));
+        QCOMPARE(frame(), edited);
+        press("toolAdjustments");
+        QCOMPARE(visibleItem("brightness")->property("value").toDouble(), brightness);
+        QVERIFY(eval("doc.filters.includes('hue=s=0') && !doc.filters.includes('crop')").toBool());
+        press("comparison", 0.25);
+        QCOMPARE(frame(), doc->originalImage());
+        press("comparison", 0.75);
+        QCOMPARE(frame(), edited);
+        press("toolEyedropper");
+        click({530, 400});
+        QVERIFY(eval("doc.pickedColor.startsWith('#')").toBool());
+        press("toolText");
+        press("caption");
+        QTest::keyClick(window, Qt::Key_A);
+        QTest::keyClick(window, Qt::Key_B);
+        press("toolAdjustments");
+        QVERIFY(eval("doc.state.text === 'ab' && doc.history[doc.cursor].data.text === 'ab'").toBool());
+        press("toolText");
+        engine.globalObject().setProperty("caption", "She's here: [50%], today;");
+        eval("doc.change('Caption', {text: caption})");
+        waitForPreview();
+        QVERIFY(frame() != edited);
+        press("toolColor");
+        QVERIFY(eval("doc.state.text.length && doc.state.grayscale").toBool());
+        waitForPreview();
+        capture("color");
+    }
+
+    void rapidSwitches()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            QSKIP("FFmpeg unavailable");
+        eval("doc.selectTool('Straighten'); doc.draft.update({angle: 15}); doc.refreshPreview()");
+        eval("doc.selectTool('Adjustments'); doc.update({brightness: 0.8}); doc.refreshPreview()");
+        eval("doc.update({brightness: -0.8}); doc.refreshPreview(); doc.commit('Brightness')");
+        waitForPreview();
+        QVERIFY(frame().pixelColor(0,0).lightness() < 90);
+        eval("doc.selectTool('Transform'); doc.draft.update({turns: 1}); doc.refreshPreview()");
+        eval("doc.resetAll(); doc.refreshPreview()");
+        QTest::qWait(350);
+        QCOMPARE(frame(), doc->originalImage());
+        QVERIFY(eval("!doc.filters && !doc.preview.hasFrame && !doc.preview.rendering").toBool());
     }
 
     void panels()
@@ -121,13 +252,28 @@ private slots:
         QCOMPARE(eval("doc.tool").toString(), "Adjustments");
         capture("compact");
         window->resize(1344,756);
-        eval("doc.load(doc.sample(), true)");
+
     }
 
     void exportImage()
     {
         if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
             QSKIP("ffmpeg unavailable");
+        eval("doc.selectTool('Crop'); doc.draft.resize(600, 480); doc.draft.move(42, 30); doc.apply()");
+        waitForPreview();
+        QCOMPARE(frame().size(), QSize(600, 480));
+        QCOMPARE(frame().pixelColor(10,10), doc->originalImage().pixelColor(52,40));
+        eval("doc.selectTool('Transform'); doc.draft.update({turns: 1}); doc.apply()");
+        eval("doc.selectTool('Resize'); doc.draft.output('outW', 320); doc.apply()");
+        eval("doc.selectTool('Straighten'); doc.draft.update({angle: 3}); doc.apply()");
+        eval("doc.change('Brightness', {brightness: 0.12})");
+        waitForPreview();
+        const auto result = frame();
+        QCOMPARE(result.size(), QSize(320, 400));
+        press("toolCrop");
+        press("comparison", 0.25);
+        QVERIFY(!visibleItem("crop"));
+        QCOMPARE(frame(), doc->originalImage());
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         QSignalSpy saved(doc, &Document::saved);
@@ -139,7 +285,9 @@ private slots:
             QVERIFY2(errors.isEmpty(), qPrintable(errors.value(0).value(0).toString()));
             QCOMPARE(saved.count(), 1);
             saved.clear();
-            QCOMPARE(QImageReader(path).size(), QSize(1080,1080));
+            QCOMPARE(QImageReader(path).size(), result.size());
+            if (format == "png")
+                QCOMPARE(QImage(path).convertToFormat(QImage::Format_RGB32), result.convertToFormat(QImage::Format_RGB32));
         }
     }
 };

@@ -1,31 +1,48 @@
 # Using FFgui Images
 
-The [demo portrait](portrait.md) starts with a square crop and 1080 × 1080
-output. **File → Open** starts a new editing session at the image's original
-resolution. Opening another file clears the previous session's history.
+Open an image with **File → Open** or try the [demo portrait](portrait.md).
+Both start at full resolution with no active tool. Select a tool on the left
+to see its controls. Click its icon again or press Esc to leave it.
 
-## Navigate and edit
+## Actions
 
-| Action | Control |
-| --- | --- |
-| Move or resize the crop | Drag inside the selection or drag an edge or corner. |
-| Lock proportions | Pick an aspect ratio or click the chain. Custom uses width divided by height. |
-| Zoom, pan or fit | Scroll to zoom, middle-drag to pan, double-click to fit. |
-| Edit a number | Drag sideways, click to type or Alt+click to reset. |
-| Rearrange panels | Drag a tab to split, dock or detach it. Restore panels from **View**. |
-| Revisit an edit | Select a History entry or use Undo and Redo. Cancel restores the opening settings. |
+**Crop**, **Resize**, **Transform** and **Straighten** start a draft. Choose
+**Apply** or press Ctrl+Enter to keep it as one undo step. Cancel, Esc or
+switching tools discards the draft. Saving excludes unapplied actions.
 
-The histogram and eyedropper use the source pixels. The eye and checkbox
-both enable or disable an operation. Changing either target dimension enables
-resizing. Match the output and crop ratios to avoid stretching the image.
+![A square crop draft with its own inspector](images/crop.png)
 
-## Export
+- **Crop** by dragging inside the boundary or moving an edge or corner.
+  Choose a preset or use the chain button to lock proportions. Custom uses
+  width divided by height. The circle and thirds grid are guides only.
+- **Resize** starts at the edited dimensions. Turn off the ratio lock to
+  set width and height independently.
+- **Transform** rotates clockwise in quarter turns, then flips the result
+  along the selected axes. **Straighten** rotates within the current bounds.
 
-Choose PNG, JPEG or WebP under **Resize & Format**. **Run**, **Save as…**
-and **Apply / Save** open the export dialog. Choose a different path from
-the source. FFgui writes the copy only after FFmpeg finishes successfully.
-**Copy** puts a POSIX shell command with full paths on the clipboard.
+[Applying an action](images/applied.png) returns to the image overview. New actions work on that
+result, so you can crop again after a rotation or resize.
 
-Exports include the rectangular crop, flip, straighten, scaling and enabled
-color filters. The circle, grid and text overlay are preview guides. Color
-previews require graphics acceleration and can differ from FFmpeg output.
+## Persistent settings
+
+**Adjustments**, **Color** and **Text** update the edited preview as you work.
+Switch tools freely. Return to a tool to change its settings or reset it
+independently. Done simply closes the tool. These settings follow the applied
+geometry, so a caption keeps its relative position after a crop.
+
+Drag numeric fields horizontally or click to type. Alt+click resets supported
+fields. Use **History** or Undo and Redo to revisit changes. **Edit → Reset edits**
+restores the opening settings. Opening a different image clears the history.
+
+## Compare and save
+
+- Switch between **Original** and **Edited** in the viewport or press
+  `Ctrl+\`. Original always shows the image as opened. Edited includes the
+  current draft for inspection. The switch never changes the export.
+- Scroll to zoom, middle-drag to pan and double-click to fit. The eyedropper
+  copies the displayed color. The histogram describes the source pixels.
+- Choose **Export** to set the filename and PNG, JPEG or WebP format, or to
+  copy the FFmpeg command for a POSIX shell. **Save as…** is always available
+  in the header. Choose a different path from the original.
+- Drag tabs to split or detach panels. The View menu reopens panels and resets
+  their layout.

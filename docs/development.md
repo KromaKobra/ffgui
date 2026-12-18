@@ -17,9 +17,9 @@ The QML language server and linter also look in `build/` for generated modules.
 - [Document tests](../tests/tst_document.cpp) run without a window. They
   check source pixels, histogram counts, failed opens and overwrite protection.
 - [Editor tests](../tests/tst_editor.cpp) run offscreen with Qt's software
-  renderer. They exercise gestures, history, docking and export. The export
-  test skips when FFmpeg is absent. Set `FFGUI_SCREENSHOTS=1` when running
-  CTest to capture the three layouts in `build/tests/`.
+  renderer. They exercise gestures, history, docking and export. Rendering and export
+  tests skip when FFmpeg is absent. Set `FFGUI_SCREENSHOTS=1` when running
+  CTest to capture the editor layouts in `build/tests/`.
 
 ## How edits reach the screen and disk
 
@@ -29,11 +29,21 @@ owns the window, menus, dialogs and Quilt docks. It creates one
 detached panels.
 
 Editor extends [Document](../src/core/document.h) from `FFgui.Core`.
-Document reads source pixels, computes histogram bins and runs FFmpeg.
-Editor owns edit snapshots, crop constraints and the ordered filter graph.
-The viewport binds to those settings for live feedback. On export, Document
-passes the filter graph and file paths to `QProcess` as separate arguments
-and writes the encoded frame through `QSaveFile`.
+The inspector loads the controls for one selected tool. Tool selection,
+comparison, zoom and crop guides stay outside the undo history.
+
+- [Draft](../qml/model/Draft.qml) starts from the current output dimensions.
+  Apply appends a geometry operation to `state.steps` and records one snapshot.
+  Switching tools drops the draft.
+- [Filters.js](../qml/model/Filters.js) composes applied geometry in order,
+  followed by persistent adjustments, color and text. The preview may include
+  a trial operation. The crop draft uses a viewport overlay instead.
+- [Preview](../src/core/preview.cpp) runs FFmpeg asynchronously with one
+  pending request. The display buffer is capped at 3072 pixels on its long
+  side. Original uses the source image in memory. The preview is uncompressed,
+  so lossy formats can look different after encoding.
+- Document sends the committed graph to FFmpeg at full resolution. It passes
+  arguments directly to `QProcess` and writes through `QSaveFile`.
 
 ## Extending the editor
 
@@ -41,11 +51,12 @@ and writes the encoded frame through `QSaveFile`.
   [qml/CMakeLists.txt](../qml/CMakeLists.txt) and give it a
   `required property Editor editor`. Register its stable panel ID in
   Main's dock layout and View menu. Anchor its content to the dock panel.
-- **Add an edit** with a default in `Editor.initialState()` and a control in
-  the appropriate [inspector section](../qml/panels/inspector/). Call
-  `change(label, patch)` for one action. For drags, call `update(patch)`
-  during the gesture and `commit(label, accepted)` once at the end. Update
-  the viewport preview and `Editor.filters` for operations that affect export.
+- **Add a tool** to [ToolRail](../qml/components/ToolRail.qml) and the
+  [inspector loader](../qml/panels/inspector/InspectorPanel.qml). For a
+  one-shot action, extend `Editor.action`, `Draft.start()` and `Draft.operation()`.
+  For persistent edits, add defaults in `Editor.initialState()` and extend
+  the filter graph. Call `change(label, patch)` for a single change, or
+  `update(patch)` during a drag and `commit(label, accepted)` at the end.
 - **Add native functionality** in [src/core](../src/core/) and list new
   sources in its CMake file. Cover document behavior in the windowless
   suite and cross-panel interactions in the editor suite.

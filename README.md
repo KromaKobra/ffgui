@@ -3,13 +3,14 @@
 A desktop image editor built with C++, Qt Quick and Quilt. Crop and adjust an
 image, inspect the resulting FFmpeg command and export a copy.
 
-![FFgui Images showing a square crop and the inspector](docs/images/preview.png)
+![FFgui Images with the demo portrait and image overview](docs/images/preview.png)
 
 ## Run locally
 
 Install CMake 3.21+, a C++17 compiler and Qt 6.8+ with Quick, Quick Controls,
-Quick Dialogs, Quick Effects, Shader Tools and Qt Test. Export also needs
-`ffmpeg` on your PATH with the encoder for the selected format.
+Quick Dialogs, Shader Tools and Qt Test. Edited previews and exports use
+`ffmpeg` on your PATH. Include the `drawtext` filter for captions and the
+encoders for your output formats.
 
 Place the Quilt checkout at `../quilt` and run the following from the project root.
 

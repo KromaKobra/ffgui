@@ -3,10 +3,13 @@ set_source_files_properties(EditorTheme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRU
 qt_add_qml_module(editor_ui STATIC
     URI FFgui
     DEPENDENCIES FFgui.Core
+    SOURCES frameview.h
     QML_FILES
         Main.qml
         EditorTheme.qml
         model/Editor.qml
+        model/Draft.qml
+        model/Filters.js
         components/Glyph.qml
         components/ToolRail.qml
         panels/Histogram.qml
@@ -14,11 +17,16 @@ qt_add_qml_module(editor_ui STATIC
         panels/Viewport.qml
         panels/inspector/InspectorPanel.qml
         panels/inspector/CropSection.qml
+        panels/inspector/TransformSection.qml
+        panels/inspector/StraightenSection.qml
+        panels/inspector/TextSection.qml
+        panels/inspector/ExportSection.qml
         panels/inspector/ResizeSection.qml
         panels/inspector/FiltersSection.qml
         panels/inspector/CommandSection.qml
 )
 
+target_include_directories(editor_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(editor_ui
     PUBLIC Qt6::Quick editor_core
     PRIVATE editor_coreplugin Quilt::Docking Quilt::Controls Quilt::Themes::Quilt
