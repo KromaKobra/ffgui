@@ -1,0 +1,5 @@
+# Sample image
+
+[portrait.png](portrait.png) was generated using the built-in image generation tool. The prompt was
+
+> Create only a full bleed, landscape 4:3 photograph, no interface, no markings, no guides, no borders, no text. Natural outdoor candid editorial portrait of a smiling woman in her late twenties with long loosely wavy medium-brown hair, natural skin texture, wearing a light oatmeal sleeveless summer top and a tiny gold pendant. She turns her shoulders slightly sideways and faces the camera with a sunny, open smile showing teeth. Center her head horizontally with her eyes 41 percent of the way down the frame, top of her hair at 19 percent, chin at 60 percent, mid torso at bottom edge. Leave ample garden both sides. Warm golden late afternoon sunlight through trees from upper left creates rim light on hair, softly glowing hazy corner, lush green blurred wild meadow grasses, dark leafy trees on right and creamy bokeh in background. Real photographic detail, shot on 70mm lens. This is a clean source photo for a photo editing demo.
