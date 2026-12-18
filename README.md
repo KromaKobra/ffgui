@@ -1,9 +1,7 @@
-# FFgui Images
+# FFgui
 
 A desktop editor built with C++, Qt Quick and Quilt. Stack images, video and
 audio on a timeline, apply edits and export selected streams with FFmpeg.
-
-![FFgui Images editing a photo](docs/images/preview.png)
 
 ## Run locally
 
