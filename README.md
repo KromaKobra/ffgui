@@ -1,15 +1,15 @@
 # FFgui Images
 
-A desktop image editor built with C++, Qt Quick and Quilt. Crop and adjust an
-image, inspect the resulting FFmpeg command and export a copy.
+A desktop editor built with C++, Qt Quick and Quilt. Stack images, video and
+audio on a timeline, apply edits and export selected streams with FFmpeg.
 
 ![FFgui Images with the demo portrait and image overview](docs/images/preview.png)
 
 ## Run locally
 
 Install CMake 3.21+, a C++17 compiler and Qt 6.8+ with Quick, Quick Controls,
-Quick Dialogs, Shader Tools and Qt Test. Put `ffmpeg` and `ffprobe` on
-your PATH. The installed FFmpeg build determines which containers and
+Quick Dialogs, Concurrent, Shader Tools and Qt Test. Put `ffmpeg` and `ffprobe` on
+your PATH. Install `ffplay` for audio monitoring. The installed FFmpeg build determines which containers and
 encoders are available. Install `exiv2` to read and write image metadata
 in PNG, JPEG, WebP and TIFF files.
 
@@ -32,10 +32,11 @@ Use `-DBUILD_TESTING=OFF` to build without Qt Test.
 ├── qml/                    FFgui module and application window
 │   ├── components/         Shared controls and tool rail
 │   ├── model/              Edit state, history and filter graph
+│   ├── timeline/           Timeline panel and shared frame renderer
 │   └── panels/             Viewport, histogram and history
 │       └── inspector/      Inspector layout and individual sections
 ├── src/                    C++ entry point
-│   └── core/               FFgui.Core module and image document
+│   └── core/               Media library and FFgui.Core QML bridge
 ├── tests/                  Document and offscreen UI tests
 │   └── fixtures/           Test inputs
 ├── CMakeLists.txt          Dependencies and application target

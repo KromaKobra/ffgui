@@ -40,12 +40,13 @@ void Preview::crop(const QImage &original, const QRect &selection)
 }
 
 void Preview::request(const QUrl &source, const QString &filters, const QSize &size,
-                      const QString &tool)
+                      const QString &tool, int stream, double seconds)
 {
-    const Request next{source, filters, size, tool};
+    const Request next{source, filters, size, tool, stream, seconds};
     if (next == m_wanted && m_error.isEmpty())
         return;
-    const bool reset = source != m_wanted.source || filters.isEmpty();
+    const bool render = !source.isEmpty() && (seconds > 0 || !filters.isEmpty());
+    const bool reset = source != m_wanted.source || stream != m_wanted.stream || !render;
     m_wanted = next;
     if (!m_error.isEmpty()) {
         m_error.clear();
@@ -55,7 +56,7 @@ void Preview::request(const QUrl &source, const QString &filters, const QSize &s
         m_frame = {};
         emit frameChanged();
     }
-    setRendering(!filters.isEmpty());
+    setRendering(render);
     if (m_process.state() == QProcess::NotRunning && m_rendering)
         start();
 }
@@ -64,18 +65,20 @@ void Preview::start()
 {
     m_running = m_wanted;
     // Apply the export graph at its real resolution before limiting the display buffer.
-    QString graph = m_running.filters;
+    QString graph = m_running.filters.isEmpty() ? "null" : m_running.filters;
     m_bufferSize = m_running.size;
     const auto size = m_running.size;
     if (size.width() > 3072 || size.height() > 3072) {
         m_bufferSize = size.scaled(3072, 3072, Qt::KeepAspectRatio).expandedTo({1, 1});
         graph += QString(",scale=%1:%2").arg(m_bufferSize.width()).arg(m_bufferSize.height());
     }
-    m_process.start("ffmpeg", {"-nostdin", "-v", "error", "-filter_threads", "2",
-                               "-protocol_whitelist", "file,pipe",
-                               "-i", m_running.source.toLocalFile(), "-map", "0:v:0", "-vf", graph,
-                               "-frames:v", "1", "-c:v", "rawvideo", "-pix_fmt", "rgba",
-                               "-f", "rawvideo", "pipe:1"});
+    QStringList args{"-nostdin", "-v", "error", "-filter_threads", "2", "-protocol_whitelist", "file,pipe"};
+    if (m_running.seconds > 0)
+        args << "-ss" << QString::number(m_running.seconds, 'f', 6);
+    args << "-i" << m_running.source.toLocalFile() << "-map" << "0:" + QString::number(m_running.stream)
+         << "-vf" << graph << "-frames:v" << "1" << "-c:v" << "rawvideo" << "-pix_fmt" << "rgba"
+         << "-f" << "rawvideo" << "pipe:1";
+    m_process.start("ffmpeg", args);
 }
 
 void Preview::finish(bool ok)
@@ -86,7 +89,8 @@ void Preview::finish(bool ok)
     // Keep a slider responsive even when edits arrive faster than FFmpeg.
     // Never publish an intermediate frame from another tool or document.
     const bool intermediate = m_rendering && m_running.tool == m_wanted.tool
-                              && m_running.source == m_wanted.source && m_running.size == m_wanted.size;
+                              && m_running.source == m_wanted.source && m_running.size == m_wanted.size
+                              && m_running.stream == m_wanted.stream;
     if (ok && (latest || intermediate)
         && data.size() == 4LL * m_bufferSize.width() * m_bufferSize.height()) {
         const auto *pixels = reinterpret_cast<const uchar *>(data.constData());

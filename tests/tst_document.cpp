@@ -13,7 +13,8 @@ private slots:
     {
         Document document;
         const auto source = QUrl::fromLocalFile(QFINDTESTDATA("fixtures/sample.png"));
-        QVERIFY(document.open(source));
+        document.open(source);
+        QTRY_VERIFY_WITH_TIMEOUT(!document.loading(), 10000);
         QCOMPARE(document.source(), source);
         QCOMPARE(document.pixels(), QSize(640, 480));
         QCOMPARE(document.originalImage().pixelColor(0, 0), QImage(source.toLocalFile()).pixelColor(0, 0));
@@ -34,9 +35,11 @@ private slots:
     {
         Document document;
         const auto source = QUrl::fromLocalFile(QFINDTESTDATA("fixtures/sample.png"));
-        QVERIFY(document.open(source));
+        document.open(source);
+        QTRY_VERIFY_WITH_TIMEOUT(!document.loading(), 10000);
         QSignalSpy errors(&document, &Document::failed);
-        QVERIFY(!document.open(source.resolved(QUrl("missing.png"))));
+        document.open(source.resolved(QUrl("missing.png")));
+        QTRY_VERIFY_WITH_TIMEOUT(!document.loading(), 10000);
         QCOMPARE(errors.count(), 1);
         QCOMPARE(document.source(), source);
         QCOMPARE(document.pixels(), QSize(640, 480));
@@ -57,9 +60,10 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         Document document;
-        QVERIFY(document.open(QUrl::fromLocalFile(QFINDTESTDATA("fixtures/sample.png"))));
+        document.open(QUrl::fromLocalFile(QFINDTESTDATA("fixtures/sample.png")));
+        QTRY_VERIFY_WITH_TIMEOUT(!document.loading(), 10000);
         auto settings = document.exportDefaults();
-        settings.insert(document.outputFormat(format));
+        settings.insert(Media::changeFormat(settings, format));
         settings["metadata"] = QVariantList{
             QVariantMap{{"key", "title"}, {"value", "Sample's title"}},
             QVariantMap{{"key", "custom key"}, {"value", "Example"}}
@@ -69,7 +73,8 @@ private slots:
         document.save("", path, settings);
         QTRY_VERIFY_WITH_TIMEOUT(!document.busy(), 10000);
         QVERIFY2(errors.isEmpty(), qPrintable(errors.value(0).value(0).toString()));
-        QVERIFY(document.open(path));
+        document.open(path);
+        QTRY_VERIFY_WITH_TIMEOUT(!document.loading(), 10000);
         QCOMPARE(document.exportDefaults()["format"].toString(), format);
         const auto tags = document.exportDefaults().value("metadata").toList();
         QVariantMap fields;
@@ -86,7 +91,8 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         Document document;
-        QVERIFY(document.open(QUrl::fromLocalFile(QFINDTESTDATA("fixtures/sample.png"))));
+        document.open(QUrl::fromLocalFile(QFINDTESTDATA("fixtures/sample.png")));
+        QTRY_VERIFY_WITH_TIMEOUT(!document.loading(), 10000);
         const auto path = QUrl::fromLocalFile(dir.filePath("existing.png"));
         QFile output(path.toLocalFile());
         QVERIFY(output.open(QIODevice::WriteOnly));
@@ -104,6 +110,30 @@ private slots:
         QCOMPARE(output.readAll(), "keep me");
     }
 
+    void protectsEverySource()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty()) QSKIP("FFmpeg unavailable");
+        QTemporaryDir dir;
+        const auto first = QUrl::fromLocalFile(QFINDTESTDATA("fixtures/sample.png"));
+        const auto second = QUrl::fromLocalFile(dir.filePath("second.png"));
+        QVERIFY(QFile::copy(first.toLocalFile(), second.toLocalFile()));
+        Document document;
+        document.importFiles({first, second}, {});
+        QTRY_VERIFY_WITH_TIMEOUT(!document.loading(), 10000);
+        QCOMPARE(document.timeline()->rowCount(), 2);
+        auto settings = document.exportDefaults();
+        settings.insert(Media::changeFormat(settings, "png"));
+        QSignalSpy errors(&document, &Document::failed);
+        document.save("", second, settings);
+        QCOMPARE(errors.count(), 1);
+        QVERIFY(!document.busy());
+        document.importFiles({first, QUrl::fromLocalFile(dir.filePath("missing.png"))}, settings);
+        QTRY_VERIFY_WITH_TIMEOUT(!document.loading(), 10000);
+        QCOMPARE(errors.count(), 2);
+        QCOMPARE(document.timeline()->rowCount(), 2);
+        QCOMPARE(document.source(), first);
+    }
+
     void protectsInputFile()
     {
         QTemporaryDir dir;
@@ -111,7 +141,8 @@ private slots:
         const auto path = dir.filePath("input.png");
         QVERIFY(QFile::copy(QFINDTESTDATA("fixtures/sample.png"), path));
         Document document;
-        QVERIFY(document.open(QUrl::fromLocalFile(path)));
+        document.open(QUrl::fromLocalFile(path));
+        QTRY_VERIFY_WITH_TIMEOUT(!document.loading(), 10000);
         QCOMPARE(document.suggestedPath("input.v2", "png").fileName(), "input.v2.png");
         QSignalSpy errors(&document, &Document::failed);
         document.save("", document.source(), document.exportDefaults());

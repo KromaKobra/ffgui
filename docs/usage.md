@@ -1,15 +1,41 @@
 # Using FFgui Images
 
-Open an image or a video with **File → Open**, or try the [demo portrait](portrait.md).
-The viewport shows a still preview. For video, edits apply throughout the export.
-Select a tool on the left to see its controls.
+Choose **File → Open** to select one or more images, videos or audio files.
+The first import replaces the [demo portrait](portrait.md). Subsequent
+opens add tracks. **File → New timeline from files…** starts over.
 
-## Image and Straighten
+## Timeline
 
-**Image** combines resizing and transforms in a single draft. Set the target
+Every stream gets its own row. The pair of numbers identifies the file and
+its stream, both numbered from zero. For example, **1:0** means the first
+stream of the second file. All files start together. Shorter clips end at
+their own duration. Stills span the timeline.
+
+- Drag the playhead or click the ruler or a track to seek. Click a picture
+  track to choose the viewport preview. The horizontal axis is time, so
+  tracks with different frame rates stay aligned.
+- With the timeline focused, use Space to play or pause, and Left or Right
+  to step one frame. Audio-only timelines step by 10 milliseconds. The
+  preview plays the first included audio stream through `ffplay`.
+- **Add media** stacks more files. Undo and Redo can remove and restore
+  additions. Scroll vertically for more tracks. **View → Timeline** reopens
+  the panel if closed.
+- To combine two videos, open both and choose **Export**. Keep the video
+  from one file and the audio from the other. Switch off unwanted streams,
+  which remain dimmed in the timeline. The export keeps each included
+  stream separate. Choose a container that can hold them all.
+- When a still or audio output needs to hold multiple tracks, the editor
+  defaults to Matroska. Stills repeat through the longest included timed
+  track. File tags come from the first input. Each stream retains its own
+  tags unless you remove them.
+
+## Image
+
+**Image** combines resize, transform, straighten and crop. Set the target
 resolution, unlocking the ratio for independent width and height. Rotation
-in quarter turns comes after resizing, followed by horizontal and vertical flips.
-**Straighten** rotates within the current bounds.
+in quarter turns comes after resizing, followed by horizontal and vertical
+flips. **Straighten** then rotates within the current bounds. Image edits
+and adjustments apply to all exported picture tracks.
 
 Choose **Apply** or press Ctrl+Enter to commit one undo step. Cancel, Esc or
 switching tools discards a draft. Saving excludes unapplied changes.
@@ -20,7 +46,7 @@ button to lock proportions. Custom uses width divided by height. The circle
 and thirds grid are guides only.
 
 Finish the crop before switching tools. **Apply crop** keeps the crop and
-any pending resize and transform together. **Cancel** or Esc restores the
+any pending Image changes together. **Cancel** or Esc restores the
 Image draft. Both return to the Image controls.
 
 ## Adjustments and comparison
@@ -31,7 +57,7 @@ all six together. **Done** closes the inspector controls.
 
 Drag numeric fields horizontally or click to type. Alt+click resets supported
 fields. Use **History** or Undo and Redo to revisit changes. **Edit → Reset edits**
-restores the opening settings. Opening another file clears history.
+clears geometry and adjustments while keeping the timeline and export settings.
 
 Switch between **Original** and **Edited** in the viewport or press `Ctrl+\`.
 Scroll to zoom, middle-drag to pan and double-click to fit. The histogram

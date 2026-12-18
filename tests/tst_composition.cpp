@@ -1,0 +1,72 @@
+#include "media.h"
+
+#include <QtTest>
+
+class CompositionTest : public QObject
+{
+    Q_OBJECT
+
+    static Media::Source clip(const QString &title)
+    {
+        Media::Source source;
+        const QVariantMap video{{"local", 0}, {"type", "video"}, {"included", true}, {"seconds", 3.}};
+        const QVariantMap audio{{"local", 1}, {"type", "audio"}, {"included", true}, {"seconds", 3.}};
+        const QVariantMap tag{{"stream", 1}, {"key", "title"}, {"value", title}};
+        source.defaults = {{"muxer", "matroska"}, {"container", "matroska"},
+                           {"streams", QVariantList{video, audio}}, {"metadata", QVariantList{tag}}};
+        return source;
+    }
+
+private slots:
+    void independentIndices()
+    {
+        auto project = Media::append({}, clip("first"), 0);
+        const auto snapshot = project;
+        project = Media::append(project, clip("second"), 1);
+        QCOMPARE(snapshot["streams"].toList().size(), 2);
+        auto tracks = project["streams"].toList();
+        QCOMPARE(tracks.size(), 4);
+        for (const int index : {1, 2}) {
+            auto track = tracks[index].toMap();
+            track["included"] = false;
+            tracks[index] = track;
+        }
+        project["streams"] = tracks;
+        const QList<QUrl> inputs{QUrl::fromLocalFile("/a file"), QUrl::fromLocalFile("/b")};
+        const auto args = Media::arguments(inputs, "vflip", project);
+        QCOMPARE(args.count("-i"), 2);
+        QCOMPARE(args.count("-map"), 2);
+        QVERIFY(args.contains("0:0"));
+        QVERIFY(args.contains("1:1"));
+        QVERIFY(args.contains("-filter:0"));
+        QVERIFY(!args.contains("-filter:1"));
+        QCOMPARE(args.count("-metadata:s:1"), 1);
+        QVERIFY(args.contains("title=second"));
+        QVERIFY(!args.contains("title=first"));
+        QVERIFY(Media::arguments({inputs.first()}, "", project).isEmpty());
+    }
+
+    void stillFollowsSelectedDuration()
+    {
+        auto project = Media::append({}, clip("audio"), 0);
+        auto tracks = project["streams"].toList();
+        auto still = tracks.first().toMap();
+        still.insert({{"image", true}, {"standalone", true}, {"seconds", 0.}});
+        tracks[0] = still;
+        auto audio = tracks.last().toMap();
+        audio["input"] = 1;
+        tracks[1] = audio;
+        project["streams"] = tracks;
+        const QList<QUrl> paths{QUrl::fromLocalFile("/still.png"), QUrl::fromLocalFile("/song.wav")};
+        const auto mixed = Media::arguments(paths, "", project);
+        QVERIFY(mixed.contains("-stream_loop"));
+        QCOMPARE(mixed.value(mixed.indexOf("-t") + 1).toDouble(), 3.);
+        audio["included"] = false;
+        tracks[1] = audio;
+        project["streams"] = tracks;
+        QVERIFY(!Media::arguments(paths, "", project).contains("-stream_loop"));
+    }
+};
+
+QTEST_GUILESS_MAIN(CompositionTest)
+#include "tst_composition.moc"

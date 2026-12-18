@@ -15,6 +15,7 @@ Item {
         Column {
             ResizeSection { editor: panel.editor }
             TransformSection { editor: panel.editor }
+            StraightenSection { editor: panel.editor }
             Button {
                 x: 12
                 width: parent.width - 24
@@ -24,7 +25,6 @@ Item {
             }
         }
     }
-    Component { id: straighten; StraightenSection { editor: panel.editor } }
     Component { id: adjustments; FiltersSection { editor: panel.editor } }
     Component {
         id: output
@@ -39,13 +39,14 @@ Item {
         id: info
         Column {
             Section {
-                title: "Image"
+                title: panel.editor.hasPicture ? "Image" : "Audio"
                 PropertyRow {
                     label: "File"
                     fill: true
-                    Label { text: panel.editor.fileName; textFormat: Text.PlainText; elide: Text.ElideMiddle }
+                    Label { text: panel.editor.selectedFileName; textFormat: Text.PlainText; elide: Text.ElideMiddle }
                 }
                 PropertyRow {
+                    visible: panel.editor.hasPicture
                     label: "Original size"
                     Label { text: panel.editor.pixels.width + " × " + panel.editor.pixels.height + " px" }
                 }
@@ -56,7 +57,7 @@ Item {
                 PropertyRow {
                     label: "Output"
                     Label {
-                        text: panel.editor.resultW + " × " + panel.editor.resultH + " px  ·  "
+                        text: (panel.editor.hasPicture ? panel.editor.resultW + " × " + panel.editor.resultH + " px  ·  " : "")
                               + panel.editor.state.format.toUpperCase()
                     }
                 }
@@ -84,7 +85,6 @@ Item {
                     switch (panel.tool) {
                     case "Crop": return crop
                     case "Image": return imageTool
-                    case "Straighten": return straighten
                     case "Adjustments": return adjustments
                     case "Export": return output
                     default: return info
@@ -135,7 +135,8 @@ Item {
                             return "Ctrl+Enter applies this draft. Press Esc or switch tools to discard it."
                         if (panel.continuous)
                             return "Changes stay editable across tools. Save a copy to keep the result."
-                        return "Select a tool in the left toolbar to edit this image."
+                        return panel.editor.hasPicture ? "Select a tool in the left toolbar to edit this image."
+                                                      : "Scrub the timeline or open more media to add tracks."
                     }
                 }
             }

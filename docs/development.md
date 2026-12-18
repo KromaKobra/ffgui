@@ -6,7 +6,7 @@ From the repository root, with the [dependencies](../README.md#run-locally) inst
 
 ```sh
 cmake -S . -B build
-cmake --build build --target ffgui-images editor-test document-test editor_ui_qmllint --parallel 6
+cmake --build build --target ffgui-images editor-test document-test composition-test editor_ui_qmllint timeline_ui_qmllint --parallel 6
 ctest --test-dir build --output-on-failure
 ```
 
@@ -21,6 +21,24 @@ The QML language server and linter also look in `build/` for generated modules.
   tests skip when FFmpeg is absent. Set `FFGUI_SCREENSHOTS=1` when running
   CTest to capture the editor layouts in `build/tests/`.
 
+## Timeline and sources
+
+The `media_core` target depends only on Qt Core and Gui. [Media](../src/core/media.cpp)
+reads streams, frame rates, tags, thumbnails, audio waveforms and histograms.
+[Composition](../src/core/composition.cpp) assigns project IDs and builds
+FFmpeg arguments. [Core tests](../tests/tst_composition.cpp) check stream
+and metadata mapping without QML.
+
+Document submits a batch to Qt Concurrent. A watcher publishes the result
+on the UI thread only after every file has loaded. Document owns a
+[Timeline](../src/core/timeline.cpp) list model shared by the Export cards
+and the [timeline panel](../qml/timeline/TimelinePanel.qml). The model
+keeps decoded images outside history snapshots and updates rows when the
+editor restores a snapshot. The playhead uses seconds. Video stepping
+uses the active stream's average rate, so frame numbers are estimates
+for variable-rate video. The preview coalesces seeks during scrubbing and
+can skip intermediate frames during playback. Export uses the full inputs.
+
 ## How edits reach the screen and disk
 
 [main.cpp](../src/main.cpp) loads the `FFgui` module. [Main.qml](../qml/Main.qml)
@@ -34,7 +52,7 @@ comparison, zoom and crop guides stay outside the undo history.
 
 - [Draft](../qml/model/Draft.qml) starts from the current output dimensions.
   Apply appends a geometry operation to `state.steps` and records one snapshot.
-  Image applies resize before rotate and flip. Crop saves this draft while
+  Image applies resize, rotate, flip and straighten in order. Crop saves this draft while
   editing a selection relative to it. Cancel restores the draft. Apply
   commits both operations together.
 - [Filters.js](../qml/model/Filters.js) composes applied geometry in order,
@@ -44,9 +62,6 @@ comparison, zoom and crop guides stay outside the undo history.
   pending request. The display buffer is capped at 3072 pixels on its long
   side. Original uses the source image in memory. The preview is uncompressed,
   so lossy formats can look different after encoding.
-- [Media](../src/core/media.cpp) discovers FFmpeg muxers and encoders, reads
-  stream indices and tags with ffprobe, and decodes the first video frame if
-  Qt cannot read the source. Still-image extensions come from image2.
 - Document builds one argument list for command display and export. It
   explicitly maps selected streams and tags, then runs FFmpeg and, for
   supported still-image tags, Exiv2 with QProcess. A temporary directory

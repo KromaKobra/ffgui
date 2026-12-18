@@ -4,6 +4,8 @@ import "Filters.js" as Filters
 
 Document {
     id: editor
+    readonly property bool hasPicture: timeline.visual >= 0
+    property bool demo: true
     property string tool: ""
     property bool showOriginal: false
     property bool grid: true
@@ -17,14 +19,14 @@ Document {
     property var state: initialState()
     readonly property Draft draft: Draft { onValuesChanged: editor.showOriginal = false }
     readonly property Preview preview: Preview {}
-    readonly property bool action: ["Image", "Crop", "Straighten"].includes(tool)
+    readonly property bool action: ["Image", "Crop"].includes(tool)
     readonly property var pending: action ? draft.operation(tool) : null
     readonly property bool dirty: JSON.stringify(state) !== savedState
-    readonly property bool canUndo: !cropping && cursor > 0
-    readonly property bool canRedo: !cropping && cursor + 1 < history.length
+    readonly property bool canUndo: !loading && !cropping && cursor > 0
+    readonly property bool canRedo: !loading && !cropping && cursor + 1 < history.length
     readonly property int resultW: state.steps.length ? state.steps[state.steps.length-1].w : pixels.width
     readonly property int resultH: state.steps.length ? state.steps[state.steps.length-1].h : pixels.height
-    readonly property bool canExport: !busy && !!exportCommand
+    readonly property bool canExport: !busy && !loading && !!exportCommand
     readonly property bool validOutput: !!state.muxer && !!state.name.trim()
                                       && state.streams.some(s => s.included)
                                       && state.metadata.every(tag => tag.key.trim() && !tag.key.includes("="))
@@ -39,33 +41,33 @@ Document {
     readonly property int displayW: showOriginal ? pixels.width : trial ? trial.w : resultW
     readonly property int displayH: showOriginal ? pixels.height : trial ? trial.h : resultH
     onPreviewFiltersChanged: Qt.callLater(refreshPreview)
+    onShowOriginalChanged: Qt.callLater(refreshPreview)
+    onStateChanged: timeline.sync(state.streams)
+    readonly property Connections playhead: Connections {
+        target: editor.timeline
+        function onPositionChanged() { Qt.callLater(editor.refreshPreview) }
+        function onVisualChanged() { Qt.callLater(editor.refreshPreview) }
+        function onAudioError() { editor.status = "Audio preview requires ffplay" }
+    }
     function refreshPreview() {
-        preview.request(source, previewFilters, Qt.size(trial ? trial.w : resultW, trial ? trial.h : resultH), tool)
+        const seekOriginal = showOriginal && timeline.visualTime > 0
+        const size = seekOriginal ? pixels : Qt.size(trial ? trial.w : resultW, trial ? trial.h : resultH)
+        preview.request(timeline.visualSource, seekOriginal ? "" : previewFilters, size, tool,
+                        timeline.visualStream, timeline.visualTime)
     }
 
     signal requestSave()
     signal requestTool(string name)
 
-    function defaultCodec(stream, output) {
-        if (stream.type === "video") return output.imageCodec || "auto"
-        if (output.container === exportDefaults.container) return "copy"
-        return ["audio", "subtitle"].includes(stream.type) && encoders(stream.type).length
-               ? "auto" : "copy"
-    }
     function initialState() {
-        const defaults = exportDefaults
-        const tracks = Array.from(defaults.streams || [], stream =>
-            Object.assign({}, stream, {codec: defaultCodec(stream, defaults)}))
-        return Object.assign({name: "", format: "", steps: [], metadata: [],
-                              brightness: 0, contrast: 1, gamma: 1, saturation: 1, hue: 0, grayscale: false},
-                             defaults, {streams: tracks, metadata: Array.from(defaults.metadata ?? [])})
+        return {name: "", format: "", steps: [], metadata: [], streams: [],
+                brightness: 0, contrast: 1, gamma: 1, saturation: 1, hue: 0, grayscale: false}
     }
     function setContainer(id) {
-        if (id === state.container) return
-        const output = outputFormat(id)
-        if (id === exportDefaults.container) output.format = exportDefaults.format
-        output.streams = state.streams.map(stream =>
-            Object.assign({}, stream, {codec: defaultCodec(stream, output)}))
+        if (id !== state.container) chooseFormat(state, id)
+    }
+    onFormatReady: output => {
+        if (output.container === exportDefaults.container) output.format = exportDefaults.format
         change("Output container", output)
     }
     function setStream(index, patch) {
@@ -78,19 +80,26 @@ Document {
         metadata[index] = Object.assign({}, metadata[index], patch)
         update({metadata})
     }
-    function load(file) {
-        if (!open(file)) return
+    function load(file) { open(file) }
+    function addFiles(files, replace = false) {
+        importFiles(files, replace || demo ? {} : state)
+    }
+    onImported: (appended, snapshot) => {
+        const previousTool = tool
         tool = ""
         imageDraft = null
-        state = initialState()
+        demo = source === sample() && !appended && timeline.inputCount() === 1
+        if (!appended) {
+            history = []
+            cursor = -1
+        }
+        state = Object.assign(initialState(), snapshot)
         draft.start(resultW, resultH)
-        status = "Ready"
-        preview.request(source, "", pixels, "")
-        history = []
-        cursor = -1
-        commit("Open " + fileName)
-        savedState = JSON.stringify(state)
+        commit(appended ? "Add media" : "Open " + fileName)
+        if (!appended) savedState = JSON.stringify(state)
+        if (previousTool === "Export" && appended) selectTool("Export")
         zoom = 0
+        refreshPreview()
     }
     function selectTool(name) {
         if (cropping) return
@@ -160,7 +169,9 @@ Document {
     function resetAll() {
         if (cropping || !history.length) return
         selectTool("")
-        state = history[0].data
+        const defaults = initialState()
+        update({steps: [], brightness: defaults.brightness, contrast: defaults.contrast, gamma: defaults.gamma,
+                saturation: defaults.saturation, hue: defaults.hue, grayscale: defaults.grayscale})
         commit("Reset edits")
         zoom = 0
     }

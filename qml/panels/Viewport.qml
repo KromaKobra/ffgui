@@ -1,13 +1,14 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import FFgui.Timeline
 import Quilt.Controls
 
 Item {
     id: view
     required property Editor editor
     readonly property var s: editor.draft.values
-    readonly property real fit: Math.max(0.001, Math.min((stage.width-32)/editor.displayW,
+    readonly property real fit: !editor.hasPicture ? 1 : Math.max(0.001, Math.min((stage.width-32)/editor.displayW,
                                                           (stage.height-32)/editor.displayH))
     readonly property real factor: editor.zoom || fit
     function zoomBy(amount) {
@@ -25,8 +26,33 @@ Item {
             objectName: "imageFrame"
             anchors.fill: parent
             target: Qt.rect(photo.x, photo.y, photo.width, photo.height)
-            frame: view.editor.showOriginal || !view.editor.preview.hasFrame
+            visible: view.editor.hasPicture && !view.editor.timeline.pastEnd
+            frame: !view.editor.preview.hasFrame || (view.editor.showOriginal && !view.editor.timeline.visualTime)
                    ? view.editor.originalImage : view.editor.preview.frame
+        }
+        Item {
+            anchors.fill: parent
+            visible: !view.editor.hasPicture && !view.editor.loading
+            FrameView {
+                id: waveform
+                anchors.centerIn: parent
+                width: parent.width * 0.82
+                height: Math.min(parent.height * 0.55, 180)
+                stretch: true
+                target: Qt.rect(0, 0, width, height)
+                frame: view.editor.timeline.waveform
+                Rectangle {
+                    x: view.editor.timeline.duration ? parent.width * view.editor.timeline.position / view.editor.timeline.duration : 0
+                    height: parent.height
+                    width: 1
+                    color: "#ffb665"
+                }
+            }
+            Label {
+                anchors { top: waveform.bottom; topMargin: 10; horizontalCenter: parent.horizontalCenter }
+                text: view.editor.fileName
+                textFormat: Text.PlainText
+            }
         }
         Item {
             id: photo
@@ -111,6 +137,7 @@ Item {
 
         MouseArea {
             id: mouse
+            enabled: view.editor.hasPicture
             anchors.fill: parent
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton
@@ -187,7 +214,7 @@ Item {
                 width: parent.width - 24
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
-                text: view.editor.showOriginal ? "Original image" : view.editor.preview.error
+                text: view.editor.timeline.pastEnd ? "End of video track" : view.editor.showOriginal ? "Original image" : view.editor.preview.error
                 color: view.editor.showOriginal ? Theme.palette.text : Theme.palette.error
             }
         }
@@ -195,7 +222,8 @@ Item {
     Item {
         id: footer
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: 40
+        visible: view.editor.hasPicture
+        height: visible ? 40 : 0
         Rectangle { width: parent.width; height: 1; color: Theme.palette.border }
         RowLayout {
             anchors { fill: parent; leftMargin: 12; rightMargin: 12 }

@@ -2,8 +2,7 @@ set_source_files_properties(EditorTheme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRU
 
 qt_add_qml_module(editor_ui STATIC
     URI FFgui
-    DEPENDENCIES FFgui.Core
-    SOURCES frameview.h
+    DEPENDENCIES FFgui.Core FFgui.Timeline
     QML_FILES
         Main.qml
         EditorTheme.qml
@@ -30,5 +29,5 @@ qt_add_qml_module(editor_ui STATIC
 target_include_directories(editor_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(editor_ui
     PUBLIC Qt6::Quick editor_core
-    PRIVATE editor_coreplugin Quilt::Docking Quilt::Controls Quilt::Themes::Quilt
+    PRIVATE timeline_ui timeline_uiplugin editor_coreplugin Quilt::Docking Quilt::Controls Quilt::Themes::Quilt
 )

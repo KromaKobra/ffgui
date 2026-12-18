@@ -59,6 +59,34 @@ class EditorTest : public QObject
         return visibleItem("imageFrame")->property("frame").value<QImage>();
     }
 
+    void loadMedia(const QString &path, bool append = false)
+    {
+        engine.globalObject().setProperty("mediaFile", QUrl::fromLocalFile(path).toString());
+        eval(append ? "doc.addFiles([mediaFile])" : "doc.load(mediaFile)");
+        QTRY_VERIFY_WITH_TIMEOUT(!doc->loading(), 15000);
+        QTest::qWait(100);
+    }
+
+    void exportTo(const QString &path)
+    {
+        QSignalSpy saved(doc, &Document::saved);
+        QSignalSpy errors(doc, &Document::failed);
+        engine.globalObject().setProperty("destination", QUrl::fromLocalFile(path).toString());
+        eval("doc.save(doc.filters, destination, doc.state)");
+        QTRY_VERIFY_WITH_TIMEOUT(!doc->busy(), 15000);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.value(0).value(0).toString()));
+        QCOMPARE(saved.count(), 1);
+    }
+
+    QByteArray decode(const QString &path, bool audio)
+    {
+        QProcess decoder;
+        decoder.start("ffmpeg", {"-v", "error", "-i", path, "-map", audio ? "0:a:0" : "0:v:0",
+                                 "-f", audio ? "s16le" : "rawvideo", "pipe:1"});
+        if (!decoder.waitForFinished() || decoder.exitCode()) return {};
+        return decoder.readAllStandardOutput();
+    }
+
     void waitForPreview()
     {
         QCoreApplication::processEvents();
@@ -88,6 +116,7 @@ private slots:
         QVERIFY(dock);
         engine.globalObject().setProperty("doc", engine.newQObject(doc));
         engine.globalObject().setProperty("dock", engine.newQObject(dock));
+        QTRY_VERIFY_WITH_TIMEOUT(!doc->loading(), 10000);
         QTest::qWait(300);
         capture("editor");
     }
@@ -95,6 +124,7 @@ private slots:
     void init()
     {
         eval("doc.load(doc.sample())");
+        QTRY_VERIFY_WITH_TIMEOUT(!doc->loading(), 10000);
         QTest::qWait(50);
     }
 
@@ -109,10 +139,10 @@ private slots:
         QVERIFY(visibleItem("cropSection"));
         QVERIFY(!visibleItem("brightness"));
         const int x = eval("doc.draft.values.x").toInt();
-        QTest::mousePress(window, Qt::LeftButton, {}, {530, 400});
-        QTest::mouseMove(window, {550, 408});
-        QTest::mouseMove(window, {580, 415});
-        QTest::mouseRelease(window, Qt::LeftButton, {}, {580, 415});
+        QTest::mousePress(window, Qt::LeftButton, {}, {530, 295});
+        QTest::mouseMove(window, {550, 303});
+        QTest::mouseMove(window, {580, 310});
+        QTest::mouseRelease(window, Qt::LeftButton, {}, {580, 310});
         QVERIFY(eval("doc.draft.values.x").toInt() > x);
         press("ratio1:1");
         press("circle");
@@ -143,7 +173,7 @@ private slots:
 
     void imageDraft()
     {
-        for (const auto &tool : {"Crop", "Resize", "Transform", "Color", "Text", "Eyedropper"})
+        for (const auto &tool : {"Crop", "Resize", "Transform", "Straighten", "Color", "Text", "Eyedropper"})
             QVERIFY(!visibleItem(QString("tool") + tool));
         press("toolImage");
         QVERIFY(visibleItem("outW"));
@@ -163,7 +193,7 @@ private slots:
         QVERIFY(eval("doc.tool === 'Image' && doc.cursor === 1 && doc.resultW === 100 && doc.resultH === 150").toBool());
         QVERIFY(eval("doc.filters.startsWith('scale=420:315:flags=lanczos,transpose=clock,crop=100:150')").toBool());
         eval("doc.restore(0)");
-        press("toolStraighten");
+        press("toolImage");
         press("angleSlider", 0.8);
         QVERIFY(eval("doc.previewFilters.startsWith('rotate=') && doc.filters === ''").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
@@ -232,6 +262,7 @@ private slots:
                  "-metadata:s:2", "title=Last track", source}), 0);
         engine.globalObject().setProperty("video", QUrl::fromLocalFile(source).toString());
         eval("doc.load(video)");
+        QTRY_VERIFY_WITH_TIMEOUT(!doc->loading(), 10000);
         QCOMPARE(doc->pixels(), QSize(80,60));
         QCOMPARE(eval("doc.state.format").toString(), "mkv");
         press("toolExport");
@@ -268,16 +299,130 @@ private slots:
 
         const auto mp4 = dir.filePath("converted.mp4");
         engine.globalObject().setProperty("destination", QUrl::fromLocalFile(mp4).toString());
-        eval("doc.setContainer('mp4'); doc.setStream(0,{codec:'mpeg4'}); doc.setStream(2,{codec:'aac'});"
+        eval("doc.setContainer('mp4')");
+        QTRY_VERIFY(!doc->loading());
+        eval("doc.setStream(0,{codec:'mpeg4'}); doc.setStream(2,{codec:'aac'});"
              "doc.save(doc.filters, destination, doc.state)");
         QTRY_VERIFY_WITH_TIMEOUT(!doc->busy(), 10000);
         QVERIFY2(errors.isEmpty(), qPrintable(errors.value(0).value(0).toString()));
         QCOMPARE(saved.count(), 2);
         eval("doc.load(destination)");
+        QTRY_VERIFY_WITH_TIMEOUT(!doc->loading(), 10000);
         QCOMPARE(eval("doc.state.format").toString(), "mp4");
         QCOMPARE(eval("doc.state.streams.length").toInt(), 2);
         QCOMPARE(eval("doc.state.streams[0].sourceCodec").toString(), "mpeg4");
         QCOMPARE(eval("doc.state.streams[1].sourceCodec").toString(), "aac");
+    }
+
+    void stackedVideo()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("FFmpeg or ffprobe unavailable");
+        QTemporaryDir dir;
+        const auto a = dir.filePath("A.mkv");
+        const auto b = dir.filePath("B.mkv");
+        for (const auto &path : {a, b}) {
+            QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-f", "lavfi", "-i",
+                     path == a ? "testsrc2=s=160x120:r=10" : "color=blue:s=160x120:r=10",
+                     "-f", "lavfi", "-i", path == a ? "sine=f=330" : "sine=f=880",
+                     "-t", "1", "-c:v", "ffv1", "-c:a", "pcm_s16le", path}), 0);
+        }
+        loadMedia(a, true);
+        auto *line = doc->timeline();
+        QCOMPARE(line->rowCount(), 2);
+        QCOMPARE(line->frameCount(), 10);
+        const auto start = frame().convertToFormat(QImage::Format_RGB32);
+        press("timelineRuler", 0.55);
+        waitForPreview();
+        QCOMPARE(line->frame(), 5);
+        QVERIFY(frame().convertToFormat(QImage::Format_RGB32) != start);
+        const auto fifth = frame();
+        press("nextFrame");
+        waitForPreview();
+        QCOMPARE(line->frame(), 6);
+        QVERIFY(frame() != fifth);
+        loadMedia(b, true);
+        QCOMPARE(line->rowCount(), 4);
+        QCOMPARE(line->duration(), 1.);
+        eval("doc.restore(doc.cursor-1)");
+        QCOMPARE(line->rowCount(), 2);
+        eval("doc.restore(doc.cursor+1)");
+        QCOMPARE(line->rowCount(), 4);
+        press("toolExport");
+        press("includeStream1");
+        press("includeStream2");
+        eval("doc.setStream(0, {codec:'ffv1'})");
+        QTest::qWait(120);
+        capture("stacked");
+        const auto cmd = eval("doc.exportCommand").toString();
+        QVERIFY2(cmd.contains("-map 0:0") && cmd.contains("-map 1:1")
+                 && !cmd.contains("-map 0:1") && !cmd.contains("-map 1:0"), qPrintable(cmd));
+        const auto result = dir.filePath("mix.mkv");
+        exportTo(result);
+        const auto video = decode(result, false);
+        const auto audio = decode(result, true);
+        QVERIFY(!video.isEmpty() && !audio.isEmpty());
+        QCOMPARE(video, decode(a, false));
+        QCOMPARE(audio, decode(b, true));
+        QVERIFY(audio != decode(a, true));
+
+        engine.globalObject().setProperty("firstClip", QUrl::fromLocalFile(a).toString());
+        engine.globalObject().setProperty("secondClip", QUrl::fromLocalFile(b).toString());
+        eval("doc.addFiles([firstClip, secondClip], true)");
+        QTRY_VERIFY_WITH_TIMEOUT(!doc->loading(), 15000);
+        QCOMPARE(line->rowCount(), 4);
+        QCOMPARE(line->position(), 0.);
+        press("timelineTrack2", 0.05);
+        QCOMPARE(line->visual(), 2);
+        QVERIFY(frame().pixelColor(50,50).blue() > 200);
+        press("toolExport");
+        press("includeStream2");
+        QCOMPARE(line->visual(), 0);
+    }
+
+    void audioAndImage()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("FFmpeg or ffprobe unavailable");
+        QTemporaryDir dir;
+        const auto audio = dir.filePath("sound.wav");
+        QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-f", "lavfi", "-i", "sine=d=2", audio}), 0);
+        loadMedia(audio, true);
+        auto *line = doc->timeline();
+        QCOMPARE(line->rowCount(), 1);
+        QCOMPARE(line->duration(), 2.);
+        QVERIFY(!line->waveform().isNull());
+        QVERIFY(!visibleItem("toolImage")->isEnabled());
+        press("timelineRuler", 0.75);
+        QVERIFY(qAbs(line->position() - 1.5) < .01);
+        capture("audio");
+        line->seek(0.);
+        press("playPause");
+        QVERIFY(line->playing());
+        QTRY_VERIFY(line->position() > .2);
+        press("playPause");
+        QVERIFY(!line->playing());
+        line->seek(20.);
+        QCOMPARE(line->position(), 2.);
+        line->step(-1);
+        QCOMPARE(line->position(), 1.99);
+        line->seek(1.5);
+        const auto still = QFINDTESTDATA("fixtures/sample.png");
+        loadMedia(still, true);
+        QCOMPARE(line->rowCount(), 2);
+        QVERIFY(visibleItem("toolImage")->isEnabled());
+        QCOMPARE(frame().size(), QSize(640,480));
+        QCOMPARE(eval("doc.state.format").toString(), "mkv");
+        const auto output = dir.filePath("illustrated.mkv");
+        capture("illustrated");
+        eval("doc.selectTool('Image'); doc.draft.output('outW', 320); doc.draft.update({angle:3}); doc.apply()");
+        QVERIFY(eval("doc.filters.includes('scale=320:240') && doc.filters.includes('rotate=3')").toBool());
+        exportTo(output);
+        loadMedia(output);
+        QCOMPARE(line->rowCount(), 2);
+        QCOMPARE(doc->pixels(), QSize(320,240));
+        QCOMPARE(line->frameCount(), 50);
+        QVERIFY(qAbs(line->duration() - 2.) < .05);
     }
 
     void liveAdjustments()
@@ -318,7 +463,7 @@ private slots:
     {
         if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
             QSKIP("FFmpeg unavailable");
-        eval("doc.selectTool('Straighten'); doc.draft.update({angle: 15}); doc.refreshPreview()");
+        eval("doc.selectTool('Image'); doc.draft.update({angle: 15}); doc.refreshPreview()");
         eval("doc.selectTool('Adjustments'); doc.update({brightness: 0.8}); doc.refreshPreview()");
         eval("doc.update({brightness: -0.8}); doc.refreshPreview(); doc.commit('Brightness')");
         waitForPreview();
@@ -367,7 +512,7 @@ private slots:
         QCOMPARE(frame().pixelColor(10,10), doc->originalImage().pixelColor(52,40));
         eval("doc.selectTool('Image'); doc.draft.update({turns: 1}); doc.apply()");
         eval("doc.selectTool('Image'); doc.draft.output('outW', 320); doc.apply()");
-        eval("doc.selectTool('Straighten'); doc.draft.update({angle: 3}); doc.apply()");
+        eval("doc.selectTool('Image'); doc.draft.update({angle: 3}); doc.apply()");
         eval("doc.change('Brightness', {brightness: 0.12})");
         waitForPreview();
         const auto result = frame();
@@ -384,6 +529,7 @@ private slots:
         for (const QString format : {"png", "jpg", "webp"}) {
             const auto path = dir.filePath("photo's export." + format);
             eval("doc.setContainer('" + format + "')");
+            QTRY_VERIFY(!doc->loading());
             doc->save(doc->property("filters").toString(), QUrl::fromLocalFile(path), eval("doc.state").toVariant().toMap());
             QTRY_VERIFY_WITH_TIMEOUT(!doc->busy(), 10000);
             QVERIFY2(errors.isEmpty(), qPrintable(errors.value(0).value(0).toString()));

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(FFguiImages LANGUAGES CXX)
 
 include(CTest)
-find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2 ShaderTools)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Concurrent Quick QuickControls2 ShaderTools)
 qt_standard_project_setup(REQUIRES 6.8)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -19,6 +19,7 @@ add_subdirectory("${QUILT_ROOT}/Quilt" Quilt EXCLUDE_FROM_ALL)
 add_subdirectory("${QUILT_ROOT}/themes" Quilt/Themes EXCLUDE_FROM_ALL)
 
 add_subdirectory(src/core)
+add_subdirectory(qml/timeline)
 add_subdirectory(qml)
 
 qt_add_executable(ffgui-images src/main.cpp)

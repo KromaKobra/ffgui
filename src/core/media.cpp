@@ -1,6 +1,7 @@
 #include "media.h"
 
 #include <QFileInfo>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -151,7 +152,7 @@ QStringList Media::encoders(const QString &type)
 
 QVariantMap Media::outputFormat(const QString &container)
 {
-    static QMap<QString, QVariantMap> cache;
+    static thread_local QMap<QString, QVariantMap> cache;
     if (cache.contains(container))
         return cache.value(container);
 
@@ -205,10 +206,56 @@ QStringList Media::imageTagArguments(const QVariantMap &settings)
     return args;
 }
 
-QVariantMap Media::probe(const QString &path, QImage &frame)
+static double frameRate(const QJsonObject &stream)
 {
+    for (const auto &key : {"avg_frame_rate", "r_frame_rate"}) {
+        const auto values = stream[key].toString().split('/');
+        const auto divisor = values.value(1).toDouble();
+        const double rate = divisor > 0 ? values.first().toDouble() / divisor : 0;
+        if (rate > 0 && rate <= 1000)
+            return rate;
+    }
+    return 0;
+}
+
+static double durationOf(const QJsonObject &stream, double fallback)
+{
+    double seconds = stream["duration"].toString().toDouble();
+    // Matroska often stores the individual track end time in a tag.
+    if (seconds <= 0) {
+        const auto parts = stream["tags"].toObject()["DURATION"].toString().split(':');
+        if (parts.size() == 3)
+            seconds = parts[0].toDouble() * 3600 + parts[1].toDouble() * 60 + parts[2].toDouble();
+    }
+    return seconds > 0 ? seconds : fallback;
+}
+
+static QImage picture(const QString &path, int index, bool audio)
+{
+    QStringList args{"-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", path};
+    const auto spec = "0:" + QString::number(index);
+    if (audio)
+        args << "-filter_complex" << "[" + spec + "]aformat=channel_layouts=mono,aresample=8000,"
+                "showwavespic=s=1200x96:colors=0x72ddca:scale=sqrt:draw=full[out]" << "-map" << "[out]";
+    else
+        args << "-map" << spec;
+    args << "-frames:v" << "1" << "-c:v" << "png" << "-f" << "image2pipe" << "pipe:1";
+    return QImage::fromData(run("ffmpeg", args), "PNG");
+}
+
+Media::Source Media::read(const QUrl &url)
+{
+    Source source;
+    source.url = url;
+    const auto path = url.toLocalFile();
+    source.bytes = QFileInfo(path).size();
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    auto &frame = source.image;
+    frame = reader.read();
     const auto json = run("ffprobe", {"-v", "error", "-protocol_whitelist", "file,pipe",
-        "-show_entries", "format=format_name:stream=index,codec_type,codec_name:format_tags:stream_tags",
+        "-show_entries", "format=format_name,duration:stream=index,codec_type,codec_name,duration,"
+        "avg_frame_rate,r_frame_rate,nb_frames:stream_disposition=attached_pic:format_tags:stream_tags",
         "-of", "json", "-i", path});
     const auto info = QJsonDocument::fromJson(json).object();
     auto streams = info["streams"].toArray();
@@ -216,37 +263,89 @@ QVariantMap Media::probe(const QString &path, QImage &frame)
     const auto suffix = QFileInfo(path).suffix().toLower();
     const auto container = sourceContainer(suffix, format["format_name"].toString());
 
-    if (frame.isNull() && !streams.isEmpty()) {
-        const auto png = run("ffmpeg", {"-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-            "-i", path, "-map", "0:v:0", "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1"});
-        frame.loadFromData(png, "PNG");
-    }
-    if (frame.isNull())
-        return {};
-    // Keep Qt-readable stills usable even on systems without ffprobe.
-    if (streams.isEmpty())
+    if (streams.isEmpty() && !frame.isNull())
         streams.append(QJsonObject{{"index", 0}, {"codec_type", "video"}, {"codec_name", suffix}});
 
     auto result = outputFormat(container);
     if ((container == "ipod" && (suffix == "m4a" || suffix == "m4b"))
         || (container == "mp4" && suffix == "m4v"))
         result["format"] = suffix;
-    const bool still = result["fixedImage"].toBool() || container == "ico" || container == "gif"
-                       || container == "apng";
+    const double duration = format["duration"].toString().toDouble();
+    const bool still = streams.size() == 1 && (result["muxer"] == "image2"
+        || (result["fixedImage"].toBool() && reader.imageCount() <= 1 && duration <= 0.05)
+        || (container == "gif" && reader.imageCount() == 1));
     QVariantList tracks, tags;
     appendTags(tags, format["tags"].toObject(), -1);
     if (still && supportsImageTags(suffix))
         appendTags(tags, imageTags(path, frame), -1);
+    bool playable = false;
+    bool firstVideo = true;
     for (const auto &entry : streams) {
         const auto stream = entry.toObject();
         const int index = stream["index"].toInt();
         const QString type = stream["codec_type"].toString("unknown");
+        const bool video = type == "video";
+        const bool image = video && (still || stream["disposition"].toObject()["attached_pic"].toInt());
+        double rate = video && !image ? frameRate(stream) : 0;
+        double seconds = image ? 0 : durationOf(stream, duration);
+        qint64 frames = stream["nb_frames"].toString().toLongLong();
+        if (video && !image && rate > 0) {
+            if (!frames) frames = qRound64(seconds * rate);
+            if (seconds <= 0) seconds = frames / rate;
+        }
+        if (video) {
+            if (!firstVideo || frame.isNull())
+                source.pictures[index] = picture(path, index, false);
+            else
+                source.pictures[index] = frame;
+            if (firstVideo)
+                frame = source.pictures[index];
+            firstVideo = false;
+            playable |= !source.pictures[index].isNull();
+        } else if (type == "audio") {
+            playable = true;
+            source.pictures[index] = picture(path, index, true);
+        }
         appendTags(tags, stream["tags"].toObject(), index);
-        tracks.append(QVariantMap{{"index", index}, {"type", type}, {"included", true},
-            {"sourceCodec", stream["codec_name"].toString()}, {"image", still && type == "video"}});
+        tracks.append(QVariantMap{{"local", index}, {"type", type}, {"included", true},
+            {"sourceCodec", stream["codec_name"].toString()}, {"image", image}, {"standalone", still},
+            {"seconds", seconds}, {"frames", image ? 1 : frames}, {"rate", rate},
+            {"fileName", url.fileName()}, {"container", container}});
+    }
+    if (!playable) {
+        source.error = QObject::tr("Could not open %1. No readable video, image or audio stream.").arg(url.fileName());
+        return source;
     }
     result["streams"] = tracks;
     result["metadata"] = tags;
     result["name"] = QFileInfo(path).completeBaseName() + "-edited";
-    return result;
+    source.defaults = result;
+    if (!frame.isNull()) {
+        frame = frame.convertToFormat(QImage::Format_ARGB32);
+        for (const auto &item : tracks) {
+            const auto track = item.toMap();
+            if (track["type"] == "video") {
+                source.pictures[track["local"].toInt()] = frame;
+                break;
+            }
+        }
+        int counts[4][256] = {};
+        for (int y = 0; y < frame.height(); ++y) {
+            const auto line = reinterpret_cast<const QRgb *>(frame.constScanLine(y));
+            for (int x = 0; x < frame.width(); ++x) {
+                const QRgb p = line[x];
+                ++counts[0][qGray(p)];
+                ++counts[1][qRed(p)];
+                ++counts[2][qGreen(p)];
+                ++counts[3][qBlue(p)];
+            }
+        }
+        for (const auto &channel : counts) {
+            QVariantList bins;
+            for (int n : channel)
+                bins.append(n);
+            source.histogram.append(QVariant(bins));
+        }
+    }
+    return source;
 }

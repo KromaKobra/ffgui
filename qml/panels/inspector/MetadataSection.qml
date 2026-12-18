@@ -20,11 +20,12 @@ Section {
                 readonly property var tag: root.editor.state.metadata[index] ?? ({})
                 width: parent.width
                 spacing: 4
-                visible: tag.stream === -1 || root.editor.state.streams.some(s => s.index === tag.stream && s.included)
+                readonly property var stream: root.editor.state.streams[tag.stream]
+                visible: tag.stream === -1 || !!stream?.included
 
                 Label {
                     visible: row.tag.stream >= 0
-                    text: "#" + row.tag.stream
+                    text: row.stream ? row.stream.input + ":" + row.stream.local : ""
                     dim: true
                 }
                 TextField {

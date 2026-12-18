@@ -5,6 +5,7 @@ import Quilt.Controls
 Item {
     id: panel
     required property Editor editor
+    visible: panel.editor.hasPicture
     SegmentedButton {
         id: mode
         x: 16; y: 14

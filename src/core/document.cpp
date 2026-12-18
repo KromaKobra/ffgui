@@ -5,12 +5,14 @@
 
 #include <QCoreApplication>
 #include <QDir>
-#include <QImageReader>
+#include <QtConcurrentRun>
+#include <QFutureWatcher>
 #include <QLocale>
 #include <QRegularExpression>
 
-Document::Document(QObject *parent) : QObject(parent)
+Document::Document(QObject *parent) : QObject(parent), m_timeline(this)
 {
+    connect(&m_timeline, &Timeline::visualChanged, this, &Document::pictureChanged);
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             m_staging.reset();
@@ -62,49 +64,83 @@ QUrl Document::sample() const
 
 QString Document::fileSize() const
 {
-    return QLocale().formattedDataSize(QFileInfo(m_source.toLocalFile()).size(), 1);
+    return QLocale().formattedDataSize(m_timeline.sourceBytes(), 1);
 }
 
-bool Document::open(const QUrl &file)
+void Document::open(const QUrl &file)
 {
-    if (busy())
-        return false;
-    QImageReader reader(file.toLocalFile());
-    reader.setAutoTransform(true);
-    QImage image = reader.read();
-    const auto defaults = Media::probe(file.toLocalFile(), image);
-    if (image.isNull()) {
-        emit failed(tr("Could not open %1. %2").arg(file.fileName(), reader.errorString()));
-        return false;
-    }
-    m_image = image.convertToFormat(QImage::Format_ARGB32);
-    m_source = file;
-    m_defaults = defaults;
-    int counts[4][256] = {};
-    for (int y = 0; y < m_image.height(); ++y) {
-        const auto line = reinterpret_cast<const QRgb *>(m_image.constScanLine(y));
-        for (int x = 0; x < m_image.width(); ++x) {
-            const QRgb p = line[x];
-            ++counts[0][qGray(p)];
-            ++counts[1][qRed(p)];
-            ++counts[2][qGreen(p)];
-            ++counts[3][qBlue(p)];
+    importFiles({file}, {});
+}
+
+void Document::importFiles(const QList<QUrl> &files, const QVariantMap &previous)
+{
+    if (files.isEmpty() || busy() || loading()) return;
+    m_timeline.pause();
+    m_loading = true;
+    emit loadingChanged();
+    const int keep = previous.isEmpty() ? 0 : m_timeline.inputCount();
+    struct Batch {
+        QList<Media::Source> sources;
+        QVariantMap settings;
+        QString error;
+    };
+    auto *watcher = new QFutureWatcher<Batch>(this);
+    connect(watcher, &QFutureWatcher<Batch>::finished, this, [this, watcher, keep] {
+        const auto batch = watcher->result();
+        watcher->deleteLater();
+        if (batch.error.isEmpty()) {
+            m_inputs.resize(keep);
+            for (const auto &source : batch.sources)
+                m_inputs.append(source.url);
+            m_source = m_inputs.first();
+            m_defaults = batch.settings;
+            m_timeline.importSources(batch.sources, keep, m_defaults.value("streams").toList());
+            emit loaded();
+            emit imported(keep > 0, batch.settings);
+        } else {
+            emit failed(batch.error);
         }
-    }
-    m_channels.clear();
-    for (const auto &channel : counts) {
-        QVariantList bins;
-        for (int n : channel)
-            bins.append(n);
-        m_channels.append(QVariant(bins));
-    }
-    emit loaded();
-    return true;
+        m_loading = false;
+        emit loadingChanged();
+    });
+    // A failed item leaves the entire existing project intact. The worker owns
+    // its inputs and never accesses the document or any of its models.
+    watcher->setFuture(QtConcurrent::run([files, previous, keep] {
+        Batch batch;
+        batch.settings = previous;
+        for (const auto &file : files) {
+            auto source = Media::read(file);
+            if (!source.error.isEmpty()) {
+                batch.error = source.error;
+                break;
+            }
+            batch.settings = Media::append(batch.settings, source, keep + batch.sources.size());
+            batch.sources.append(std::move(source));
+        }
+        return batch;
+    }));
+}
+
+void Document::chooseFormat(const QVariantMap &settings, const QString &container)
+{
+    if (loading() || busy()) return;
+    m_loading = true;
+    emit loadingChanged();
+    auto *watcher = new QFutureWatcher<QVariantMap>(this);
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher] {
+        emit formatReady(watcher->result());
+        watcher->deleteLater();
+        m_loading = false;
+        emit loadingChanged();
+    });
+    watcher->setFuture(QtConcurrent::run([settings, container] {
+        return Media::changeFormat(settings, container);
+    }));
 }
 
 QVariantList Document::containers() const
 {
-    return Media::containers();
+    return m_inputs.isEmpty() ? QVariantList{} : Media::containers();
 }
 
 QStringList Document::encoders(const QString &type) const
@@ -112,58 +148,10 @@ QStringList Document::encoders(const QString &type) const
     return Media::encoders(type);
 }
 
-QVariantMap Document::outputFormat(const QString &container) const
-{
-    return Media::outputFormat(container);
-}
-
 QUrl Document::suggestedPath(const QString &name, const QString &format) const
 {
     const auto dir = QFileInfo(m_source.toLocalFile()).dir();
     return QUrl::fromLocalFile(dir.filePath(name + "." + format));
-}
-
-static QStringList arguments(const QString &source, const QString &filters, const QVariantMap &settings)
-{
-    QStringList args{"-nostdin", "-v", "error", "-n", "-protocol_whitelist", "file,pipe", "-i", source};
-    // Output stream numbers change whenever an earlier input stream is excluded.
-    QMap<int, int> mapped;
-    for (const auto &item : settings.value("streams").toList()) {
-        const auto stream = item.toMap();
-        if (!stream.value("included").toBool())
-            continue;
-        const int index = stream.value("index").toInt();
-        const auto output = QString::number(mapped.size());
-        mapped.insert(index, mapped.size());
-        args << "-map" << "0:" + QString::number(index);
-        const auto codec = stream.value("codec").toString();
-        if (!codec.isEmpty() && codec != "auto")
-            args << "-c:" + output << codec;
-        if (!filters.isEmpty() && stream.value("type") == "video")
-            args << "-filter:" + output << filters;
-    }
-    if (mapped.isEmpty())
-        return {};
-
-    args << "-map_metadata" << "-1" << "-map_metadata:s" << "-1" << "-map_chapters" << "-1";
-    for (const auto &item : settings.value("metadata").toList()) {
-        const auto tag = item.toMap();
-        const int stream = tag.value("stream", -1).toInt();
-        if (stream >= 0 && !mapped.contains(stream))
-            continue;
-        const auto key = tag.value("key").toString().trimmed();
-        if (key.isEmpty() || key.contains('='))
-            continue;
-        args << (stream < 0 ? "-metadata" : "-metadata:s:" + QString::number(mapped.value(stream)))
-             << key + "=" + tag.value("value").toString();
-    }
-    const auto muxer = settings.value("muxer").toString();
-    if (muxer == "image2")
-        args << "-frames:v" << "1" << "-update" << "1";
-    if (muxer == "mp4" || muxer == "mov")
-        args << "-movflags" << "use_metadata_tags";
-    args << "-f" << muxer;
-    return args;
 }
 
 static QString quote(QString value)
@@ -182,7 +170,7 @@ static QString shellCommand(const QString &program, QStringList args)
 
 QString Document::command(const QString &filters, const QUrl &target, const QVariantMap &settings) const
 {
-    auto args = arguments(m_source.toLocalFile(), filters, settings);
+    auto args = Media::arguments(m_inputs, filters, settings);
     if (args.isEmpty())
         return {};
     args << target.toLocalFile();
@@ -197,7 +185,7 @@ QString Document::command(const QString &filters, const QUrl &target, const QVar
 
 void Document::save(const QString &filters, const QUrl &target, const QVariantMap &settings)
 {
-    if (busy())
+    if (busy() || loading())
         return;
     const QString path = target.toLocalFile();
     const auto format = settings.value("format").toString();
@@ -206,11 +194,12 @@ void Document::save(const QString &filters, const QUrl &target, const QVariantMa
         emit failed(tr("Choose a local file with the .%1 extension.").arg(format));
         return;
     }
-    if (QFileInfo(path) == QFileInfo(m_source.toLocalFile())) {
+    for (const auto &url : m_inputs) {
+        if (QFileInfo(path) != QFileInfo(url.toLocalFile())) continue;
         emit failed(tr("Choose a different file to preserve your original."));
         return;
     }
-    const auto args = arguments(m_source.toLocalFile(), filters, settings);
+    const auto args = Media::arguments(m_inputs, filters, settings);
     if (args.isEmpty()) {
         emit failed(tr("Include at least one stream."));
         return;

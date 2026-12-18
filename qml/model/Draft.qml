@@ -36,9 +36,8 @@ QtObject {
             if (s.turns % 2) { w = s.outH; h = s.outW }
             if (s.flipX !== (s.turns === 2)) operations.push("hflip")
             if (s.flipY !== (s.turns === 2)) operations.push("vflip")
+            if (s.angle) operations.push("rotate=" + s.angle + "*PI/180")
             filter = operations.join(",")
-        } else if (tool === "Straighten" && s.angle) {
-            filter = "rotate=" + s.angle + "*PI/180"
         }
         return filter ? {filter: filter, w: w, h: h} : null
     }
