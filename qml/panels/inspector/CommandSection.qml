@@ -6,20 +6,15 @@ Section {
     id: root
     required property Editor editor
 
-    title: "FFmpeg Command"
+    title: "Command"
     divider: false
-    accessory: Row {
-        Button {
-            text: "Copy"; horizontalPadding: 5; flat: true; font.pixelSize: 10
-            onClicked: {
-                Clipboard.copy(root.editor.command(root.editor.filters, root.editor.target, false))
-                root.editor.status = "Copied command"
-            }
-        }
-        Button {
-            text: "Run"; flat: true; horizontalPadding: 5; font.pixelSize: 10
-            enabled: !root.editor.busy
-            onClicked: root.editor.requestSave()
+    accessory: Button {
+        objectName: "copyCommand"
+        text: "Copy"; iconName: "copy"; horizontalPadding: 6; flat: true
+        enabled: !!root.editor.exportCommand
+        onClicked: {
+            Clipboard.copy(root.editor.exportCommand)
+            root.editor.status = "Copied command"
         }
     }
     Rectangle {
@@ -33,7 +28,9 @@ Section {
             color: Theme.palette.text
             font.family: "monospace"; font.pixelSize: 10
             readOnly: true; selectByMouse: true
-            text: root.editor.command(root.editor.filters, root.editor.target, true)
+            objectName: "commandText"
+            textFormat: TextEdit.PlainText
+            text: root.editor.exportCommand
         }
     }
 }

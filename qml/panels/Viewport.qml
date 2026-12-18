@@ -67,7 +67,7 @@ Item {
                     }
                 }
                 Canvas {
-                    visible: view.s.circle
+                    visible: !!view.s.circle
                     width: Math.min(crop.width, crop.height)
                     height: width
                     anchors.centerIn: parent
@@ -118,7 +118,6 @@ Item {
             property point pan
             property var initial
             property string gesture
-            readonly property bool picking: view.editor.tool === "Eyedropper"
             readonly property string hit: handle(mouseX-photo.x-crop.x, mouseY-photo.y-crop.y)
             function handle(x,y) {
                 const w = crop.width, h = crop.height
@@ -128,7 +127,6 @@ Item {
                         + (y < edgeY ? "t" : y > h-edgeY ? "b" : "")) || "move"
             }
             cursorShape: {
-                if (picking) return Qt.CrossCursor
                 switch (pressed ? gesture : hit) {
                 case "lt": case "rb": return Qt.SizeFDiagCursor
                 case "lb": case "rt": return Qt.SizeBDiagCursor
@@ -140,24 +138,13 @@ Item {
             }
             onPressed: event => {
                 forceActiveFocus()
-                if (picking && event.button === Qt.LeftButton) {
-                    gesture = "pick"
-                    const pt = mapToItem(photo, event.x, event.y)
-                    const color = image.sample(pt.x / photo.width, pt.y / photo.height)
-                    if (color) {
-                        Clipboard.copy(color)
-                        view.editor.pickedColor = color
-                        view.editor.status = "Copied " + color
-                    }
-                    return
-                }
                 start = Qt.point(event.x,event.y)
                 pan = Qt.point(photo.panX,photo.panY)
                 initial = view.s
                 gesture = event.button === Qt.MiddleButton ? "pan" : hit
             }
             onPositionChanged: event => {
-                if (!pressed || !initial || gesture === "pick") return
+                if (!pressed || !initial) return
                 const dx = (event.x-start.x)/view.factor, dy = (event.y-start.y)/view.factor
                 const doc = view.editor.draft, s = initial
                 if (gesture === "pan") {

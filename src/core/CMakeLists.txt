@@ -1,6 +1,8 @@
 qt_add_qml_module(editor_core STATIC
     URI FFgui.Core
     SOURCES
+        media.cpp
+        media.h
         document.cpp
         document.h
         preview.cpp

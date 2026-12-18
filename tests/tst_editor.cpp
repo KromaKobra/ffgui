@@ -103,7 +103,8 @@ private slots:
         QVERIFY(eval("doc.tool === '' && !doc.dirty && doc.filters === ''").toBool());
         QVERIFY(!visibleItem("crop"));
         QVERIFY(!visibleItem("cropSection"));
-        press("toolCrop");
+        press("toolImage");
+        press("cropButton");
         QVERIFY(visibleItem("crop"));
         QVERIFY(visibleItem("cropSection"));
         QVERIFY(!visibleItem("brightness"));
@@ -127,7 +128,7 @@ private slots:
             waitForPreview();
             capture("applied");
         }
-        press("toolCrop");
+        press("cropButton");
         eval("doc.draft.move(1e5,1e5); doc.draft.resize(1e5,1e5)");
         QVERIFY(eval("doc.draft.values.x + doc.draft.values.w <= doc.resultW").toBool());
         QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
@@ -140,28 +141,143 @@ private slots:
         QVERIFY(eval("doc.state.steps.length === 2").toBool());
     }
 
-    void exclusiveTools()
+    void imageDraft()
     {
-        press("toolCrop");
-        press("ratio4:5");
-        press("toolResize");
+        for (const auto &tool : {"Crop", "Resize", "Transform", "Color", "Text", "Eyedropper"})
+            QVERIFY(!visibleItem(QString("tool") + tool));
+        press("toolImage");
         QVERIFY(visibleItem("outW"));
-        QVERIFY(!visibleItem("cropSection"));
-        eval("doc.draft.output('outW', 420)");
-        QVERIFY(eval("doc.displayW === 420 && doc.displayH === 315 && !doc.filters").toBool());
+        eval("doc.draft.output('outW', 420); doc.draft.update({turns: 1})");
+        QVERIFY(eval("doc.displayW === 315 && doc.displayH === 420 && !doc.filters").toBool());
+        QTest::qWait(250);
+        capture("image");
+        press("cropButton");
+        QVERIFY(!visibleItem("outW"));
+        QVERIFY(!visibleItem("toolExport")->isEnabled());
+        press("ratio4:5");
         press("cancelAction");
-        QVERIFY(eval("doc.tool === '' && !doc.dirty").toBool());
-        press("toolTransform");
-        eval("doc.draft.update({turns: 1})");
-        QVERIFY(eval("doc.displayW === doc.pixels.height && doc.resultW === doc.pixels.width").toBool());
+        QVERIFY(eval("doc.tool === 'Image' && !doc.dirty && doc.displayW === 315").toBool());
+        press("cropButton");
+        eval("doc.draft.resize(100,150)");
+        press("applyAction");
+        QVERIFY(eval("doc.tool === 'Image' && doc.cursor === 1 && doc.resultW === 100 && doc.resultH === 150").toBool());
+        QVERIFY(eval("doc.filters.startsWith('scale=420:315:flags=lanczos,transpose=clock,crop=100:150')").toBool());
+        eval("doc.restore(0)");
         press("toolStraighten");
         press("angleSlider", 0.8);
         QVERIFY(eval("doc.previewFilters.startsWith('rotate=') && doc.filters === ''").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(eval("doc.tool === '' && doc.cursor === 0 && !doc.previewFilters").toBool());
+    }
+
+    void exportInspector()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            QSKIP("FFmpeg unavailable");
         press("toolExport");
         QVERIFY(!visibleItem("applyAction"));
-        QVERIFY(!visibleItem("angleSlider"));
+        QVERIFY(eval("doc.state.format === 'png' && doc.state.streams.length === 1").toBool());
+        QVERIFY(eval("doc.containers.length > 100 && doc.exportCommand.includes('-map 0:0')").toBool());
+        QCOMPARE(visibleItem("codec0")->property("currentText").toString(), "png");
+        capture("export");
+        auto *button = visibleItem("exportButton");
+        QVERIFY(button);
+        const auto position = button->mapToScene(QPointF());
+        press("includeStream0");
+        QVERIFY(!button->isEnabled());
+        QVERIFY(!visibleItem("save")->isEnabled());
+        press("includeStream0");
+        QVERIFY(button->isEnabled());
+        press("container");
+        for (char c : QByteArray("webp")) QTest::keyClick(window, c);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(eval("doc.state.format").toString(), "webp");
+        QCOMPARE(visibleItem("outputSuffix")->property("text").toString(), ".webp");
+        QCOMPARE(eval("doc.state.streams[0].codec").toString(), "libwebp");
+        QTRY_COMPARE(visibleItem("codec0")->property("currentText").toString(), "libwebp");
+        press("addMetadata");
+        press("tagKey0");
+        for (char c : QByteArray("title")) QTest::keyClick(window, c);
+        press("tagValue0");
+        for (char c : QByteArray("demo")) QTest::keyClick(window, c);
+        QTest::keyClick(window, Qt::Key_Return);
+        QVERIFY(eval("doc.exportCommand.includes('title=demo')").toBool());
+        QCOMPARE(visibleItem("codec0")->property("currentText").toString(), "libwebp");
+        press("removeTag0");
+        QVERIFY(!eval("doc.exportCommand.includes('title=demo')").toBool());
+        eval("for (let i=0;i<20;i++) doc.change('Add', {metadata:doc.state.metadata.concat([{key:'key'+i,value:'abc',stream:-1}])})");
+        QTest::qWait(100);
+        auto *inspector = visibleItem("properties");
+        QVERIFY(inspector->property("contentHeight").toReal() > inspector->height());
+        const auto point = inspector->mapToScene(QPointF(50, 80));
+        QWheelEvent wheel(point, window->mapToGlobal(point.toPoint()), {}, {0, -600}, Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &wheel);
+        QTRY_VERIFY(inspector->property("contentY").toReal() > 100);
+        QTest::qWait(200);
+        QCOMPARE(button->mapToScene(QPointF()), position);
+        capture("exportScrolled");
+    }
+
+    void multiStreamExport()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("FFmpeg or ffprobe unavailable");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto source = dir.filePath("sample.clip.mkv");
+        QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-f", "lavfi", "-i", "color=red:s=80x60:r=5",
+                 "-f", "lavfi", "-i", "sine=d=1", "-t", "1", "-map", "0", "-map", "1", "-map", "1",
+                 "-c:v", "ffv1", "-c:a", "pcm_s16le", "-metadata", "title=Original",
+                 "-metadata:s:2", "title=Last track", source}), 0);
+        engine.globalObject().setProperty("video", QUrl::fromLocalFile(source).toString());
+        eval("doc.load(video)");
+        QCOMPARE(doc->pixels(), QSize(80,60));
+        QCOMPARE(eval("doc.state.format").toString(), "mkv");
+        press("toolExport");
+        QVERIFY(visibleItem("codec2"));
+        capture("streams");
+        press("includeStream1");
+        press("codec0");
+        for (char c : QByteArray("ffv1")) QTest::keyClick(window, c);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(eval("doc.state.streams[0].codec").toString(), "ffv1");
+        eval("doc.change('Edit', {brightness:0.1, metadata:"
+             "doc.state.metadata.filter(t=>t.key !== 'title' || t.stream >= 0).concat([{key:'artist',value:\"O'Neil\",stream:-1}])})");
+        const auto command = eval("doc.exportCommand").toString();
+        QVERIFY2(command.contains("-map 0:2") && !command.contains("-map 0:1"), qPrintable(command));
+        QVERIFY(command.contains("-metadata:s:1") && !command.contains("Original"));
+        QVERIFY(!command.contains("-frames:v"));
+        QSignalSpy saved(doc, &Document::saved);
+        QSignalSpy errors(doc, &Document::failed);
+        const auto path = dir.filePath("export.mkv");
+        doc->save(doc->property("filters").toString(), QUrl::fromLocalFile(path), eval("doc.state").toVariant().toMap());
+        QTRY_VERIFY_WITH_TIMEOUT(!doc->busy(), 10000);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.value(0).value(0).toString()));
+        QCOMPARE(saved.count(), 1);
+        QProcess probe;
+        probe.start("ffprobe", {"-v", "error", "-count_frames", "-show_entries",
+                    "stream=index,codec_name,nb_read_frames:format_tags:stream_tags", "-of", "json", path});
+        QVERIFY(probe.waitForFinished());
+        const auto json = probe.readAllStandardOutput();
+        QVERIFY2(json.contains("Last track") && json.contains("O'Neil") && !json.contains("Original"), json.constData());
+        const auto streams = QJsonDocument::fromJson(json).object()["streams"].toArray();
+        QCOMPARE(streams.size(), 2);
+        QCOMPARE(streams.at(0).toObject()["nb_read_frames"].toString(), "5");
+        QCOMPARE(streams.at(1).toObject()["codec_name"].toString(), "pcm_s16le");
+
+        const auto mp4 = dir.filePath("converted.mp4");
+        engine.globalObject().setProperty("destination", QUrl::fromLocalFile(mp4).toString());
+        eval("doc.setContainer('mp4'); doc.setStream(0,{codec:'mpeg4'}); doc.setStream(2,{codec:'aac'});"
+             "doc.save(doc.filters, destination, doc.state)");
+        QTRY_VERIFY_WITH_TIMEOUT(!doc->busy(), 10000);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.value(0).value(0).toString()));
+        QCOMPARE(saved.count(), 2);
+        eval("doc.load(destination)");
+        QCOMPARE(eval("doc.state.format").toString(), "mp4");
+        QCOMPARE(eval("doc.state.streams.length").toInt(), 2);
+        QCOMPARE(eval("doc.state.streams[0].sourceCodec").toString(), "mpeg4");
+        QCOMPARE(eval("doc.state.streams[1].sourceCodec").toString(), "aac");
     }
 
     void liveAdjustments()
@@ -174,17 +290,18 @@ private slots:
         press("brightnessSlider", 0.6);
         const auto brightness = eval("doc.state.brightness").toNumber();
         QVERIFY(brightness > 0);
-        press("toolColor");
-        QVERIFY(!visibleItem("brightness"));
+        QVERIFY(visibleItem("saturation"));
         press("grayscale");
         waitForPreview();
         const auto edited = frame();
         QVERIFY(edited != doc->originalImage());
         const auto pixel = edited.pixelColor(400, 400);
         QVERIFY(qAbs(pixel.red() - pixel.green()) < 3);
-        press("toolCrop");
+        press("toolImage");
+        press("cropButton");
         QVERIFY(visibleItem("crop"));
         QCOMPARE(frame(), edited);
+        press("cancelAction");
         press("toolAdjustments");
         QCOMPARE(visibleItem("brightness")->property("value").toDouble(), brightness);
         QVERIFY(eval("doc.filters.includes('hue=s=0') && !doc.filters.includes('crop')").toBool());
@@ -192,24 +309,9 @@ private slots:
         QCOMPARE(frame(), doc->originalImage());
         press("comparison", 0.75);
         QCOMPARE(frame(), edited);
-        press("toolEyedropper");
-        click({530, 400});
-        QVERIFY(eval("doc.pickedColor.startsWith('#')").toBool());
-        press("toolText");
-        press("caption");
-        QTest::keyClick(window, Qt::Key_A);
-        QTest::keyClick(window, Qt::Key_B);
-        press("toolAdjustments");
-        QVERIFY(eval("doc.state.text === 'ab' && doc.history[doc.cursor].data.text === 'ab'").toBool());
-        press("toolText");
-        engine.globalObject().setProperty("caption", "She's here: [50%], today;");
-        eval("doc.change('Caption', {text: caption})");
-        waitForPreview();
-        QVERIFY(frame() != edited);
-        press("toolColor");
-        QVERIFY(eval("doc.state.text.length && doc.state.grayscale").toBool());
-        waitForPreview();
-        capture("color");
+        capture("adjustments");
+        eval("doc.resetTool()");
+        QVERIFY(eval("!doc.state.grayscale && !doc.filters").toBool());
     }
 
     void rapidSwitches()
@@ -221,7 +323,7 @@ private slots:
         eval("doc.update({brightness: -0.8}); doc.refreshPreview(); doc.commit('Brightness')");
         waitForPreview();
         QVERIFY(frame().pixelColor(0,0).lightness() < 90);
-        eval("doc.selectTool('Transform'); doc.draft.update({turns: 1}); doc.refreshPreview()");
+        eval("doc.selectTool('Image'); doc.draft.update({turns: 1}); doc.refreshPreview()");
         eval("doc.resetAll(); doc.refreshPreview()");
         QTest::qWait(350);
         QCOMPARE(frame(), doc->originalImage());
@@ -248,7 +350,7 @@ private slots:
         QVERIFY(!eval("dock.panel('history').isPoppedOut").toBool());
         window->resize(870, 550);
         QTest::qWait(200);
-        click({20, 235});
+        press("toolAdjustments");
         QCOMPARE(eval("doc.tool").toString(), "Adjustments");
         capture("compact");
         window->resize(1344,756);
@@ -263,14 +365,15 @@ private slots:
         waitForPreview();
         QCOMPARE(frame().size(), QSize(600, 480));
         QCOMPARE(frame().pixelColor(10,10), doc->originalImage().pixelColor(52,40));
-        eval("doc.selectTool('Transform'); doc.draft.update({turns: 1}); doc.apply()");
-        eval("doc.selectTool('Resize'); doc.draft.output('outW', 320); doc.apply()");
+        eval("doc.selectTool('Image'); doc.draft.update({turns: 1}); doc.apply()");
+        eval("doc.selectTool('Image'); doc.draft.output('outW', 320); doc.apply()");
         eval("doc.selectTool('Straighten'); doc.draft.update({angle: 3}); doc.apply()");
         eval("doc.change('Brightness', {brightness: 0.12})");
         waitForPreview();
         const auto result = frame();
         QCOMPARE(result.size(), QSize(320, 400));
-        press("toolCrop");
+        press("toolImage");
+        press("cropButton");
         press("comparison", 0.25);
         QVERIFY(!visibleItem("crop"));
         QCOMPARE(frame(), doc->originalImage());
@@ -280,7 +383,8 @@ private slots:
         QSignalSpy errors(doc, &Document::failed);
         for (const QString format : {"png", "jpg", "webp"}) {
             const auto path = dir.filePath("photo's export." + format);
-            doc->save(doc->property("filters").toString(), QUrl::fromLocalFile(path), format);
+            eval("doc.setContainer('" + format + "')");
+            doc->save(doc->property("filters").toString(), QUrl::fromLocalFile(path), eval("doc.state").toVariant().toMap());
             QTRY_VERIFY_WITH_TIMEOUT(!doc->busy(), 10000);
             QVERIFY2(errors.isEmpty(), qPrintable(errors.value(0).value(0).toString()));
             QCOMPARE(saved.count(), 1);

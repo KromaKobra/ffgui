@@ -1,48 +1,62 @@
 # Using FFgui Images
 
-Open an image with **File → Open** or try the [demo portrait](portrait.md).
-Both start at full resolution with no active tool. Select a tool on the left
-to see its controls. Click its icon again or press Esc to leave it.
+Open an image or a video with **File → Open**, or try the [demo portrait](portrait.md).
+The viewport shows a still preview. For video, edits apply throughout the export.
+Select a tool on the left to see its controls.
 
-## Actions
+## Image and Straighten
 
-**Crop**, **Resize**, **Transform** and **Straighten** start a draft. Choose
-**Apply** or press Ctrl+Enter to keep it as one undo step. Cancel, Esc or
-switching tools discards the draft. Saving excludes unapplied actions.
+**Image** combines resizing and transforms in a single draft. Set the target
+resolution, unlocking the ratio for independent width and height. Rotation
+in quarter turns comes after resizing, followed by horizontal and vertical flips.
+**Straighten** rotates within the current bounds.
 
-![A square crop draft with its own inspector](images/crop.png)
+Choose **Apply** or press Ctrl+Enter to commit one undo step. Cancel, Esc or
+switching tools discards a draft. Saving excludes unapplied changes.
 
-- **Crop** by dragging inside the boundary or moving an edge or corner.
-  Choose a preset or use the chain button to lock proportions. Custom uses
-  width divided by height. The circle and thirds grid are guides only.
-- **Resize** starts at the edited dimensions. Turn off the ratio lock to
-  set width and height independently.
-- **Transform** rotates clockwise in quarter turns, then flips the result
-  along the selected axes. **Straighten** rotates within the current bounds.
+Within **Image**, choose **Crop** to crop the current preview. Drag inside
+the boundary or move an edge or corner. Choose a preset or use the chain
+button to lock proportions. Custom uses width divided by height. The circle
+and thirds grid are guides only.
 
-[Applying an action](images/applied.png) returns to the image overview. New actions work on that
-result, so you can crop again after a rotation or resize.
+Finish the crop before switching tools. **Apply crop** keeps the crop and
+any pending resize and transform together. **Cancel** or Esc restores the
+Image draft. Both return to the Image controls.
 
-## Persistent settings
+## Adjustments and comparison
 
-**Adjustments**, **Color** and **Text** update the edited preview as you work.
-Switch tools freely. Return to a tool to change its settings or reset it
-independently. Done simply closes the tool. These settings follow the applied
-geometry, so a caption keeps its relative position after a crop.
+**Adjustments** combines brightness, contrast, gamma, saturation, hue and
+grayscale. Changes stay editable across tools. **Reset adjustments** resets
+all six together. **Done** closes the inspector controls.
 
 Drag numeric fields horizontally or click to type. Alt+click resets supported
 fields. Use **History** or Undo and Redo to revisit changes. **Edit → Reset edits**
-restores the opening settings. Opening a different image clears the history.
+restores the opening settings. Opening another file clears history.
 
-## Compare and save
+Switch between **Original** and **Edited** in the viewport or press `Ctrl+\`.
+Scroll to zoom, middle-drag to pan and double-click to fit. The histogram
+describes the source pixels. Drag tabs to split or detach panels. The View
+menu reopens panels and resets their layout.
 
-- Switch between **Original** and **Edited** in the viewport or press
-  `Ctrl+\`. Original always shows the image as opened. Edited includes the
-  current draft for inspection. The switch never changes the export.
-- Scroll to zoom, middle-drag to pan and double-click to fit. The eyedropper
-  copies the displayed color. The histogram describes the source pixels.
-- Choose **Export** to set the filename and PNG, JPEG or WebP format, or to
-  copy the FFmpeg command for a POSIX shell. **Save as…** is always available
-  in the header. Choose a different path from the original.
-- Drag tabs to split or detach panels. The View menu reopens panels and resets
-  their layout.
+## Export
+
+1. Under **Output**, open **Container** and type to narrow the list. Use the
+   arrow keys and Enter to choose. The editor starts with the source format
+   when available. Type the filename without its extension.
+2. Under **Streams**, toggle each input track and choose an encoder.
+   **auto** uses FFmpeg's default. **copy** preserves the encoded packets.
+   Keep at least one stream on. Use compatible streams and codecs for your
+   destination. For example, to extract a PNG from a video, keep one video
+   stream and turn off the other tracks.
+3. Edit **Metadata** keys and values, delete entries using the trash icon
+   or choose **Add metadata** to add a file tag. Numbered tags belong to a
+   particular input stream. Excluding that stream also excludes its tags.
+   Formats vary in the tags they store. Some technical fields such as
+   duration are regenerated by the encoder or container.
+4. **Command** shows the command for the suggested destination. **Copy**
+   copies it for a POSIX shell. Text tags in JPEG, PNG, WebP and TIFF use
+   an additional Exiv2 step, included in the command.
+5. Use the fixed **Export** button to choose the final path. The header
+   **Save as…** uses the same settings. Choose a different file from the
+   original. The editor writes one local file. Network and multi-file
+   muxers listed by FFmpeg need a different destination outside the editor.

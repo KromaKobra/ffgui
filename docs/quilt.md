@@ -17,7 +17,7 @@
   property. Exposing a link edit signal and a controlled mode would allow
   the lock, aspect preset and undo state to share a binding. This app uses
   a separate Quilt IconButton beside the vector.
-- **Knob and tool icons** — An optional center value slot, stock crop,
-  transform and eyedropper glyphs, and an IconButton glyph-size property
+- **Knob and tool icons** — An optional center value slot, stock image
+  and transform glyphs, and an IconButton glyph-size property
   would reduce customization code. The app supplies its own icon paths
   and centered value label.

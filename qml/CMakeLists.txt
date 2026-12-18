@@ -19,7 +19,8 @@ qt_add_qml_module(editor_ui STATIC
         panels/inspector/CropSection.qml
         panels/inspector/TransformSection.qml
         panels/inspector/StraightenSection.qml
-        panels/inspector/TextSection.qml
+        panels/inspector/StreamsSection.qml
+        panels/inspector/MetadataSection.qml
         panels/inspector/ExportSection.qml
         panels/inspector/ResizeSection.qml
         panels/inspector/FiltersSection.qml

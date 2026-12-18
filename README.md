@@ -8,9 +8,10 @@ image, inspect the resulting FFmpeg command and export a copy.
 ## Run locally
 
 Install CMake 3.21+, a C++17 compiler and Qt 6.8+ with Quick, Quick Controls,
-Quick Dialogs, Shader Tools and Qt Test. Edited previews and exports use
-`ffmpeg` on your PATH. Include the `drawtext` filter for captions and the
-encoders for your output formats.
+Quick Dialogs, Shader Tools and Qt Test. Put `ffmpeg` and `ffprobe` on
+your PATH. The installed FFmpeg build determines which containers and
+encoders are available. Install `exiv2` to read and write image metadata
+in PNG, JPEG, WebP and TIFF files.
 
 Place the Quilt checkout at `../quilt` and run the following from the project root.
 

@@ -1,29 +1,43 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Layouts
 import Quilt.Controls
 
 Section {
     id: root
     required property Editor editor
-    title: "Export"
+    title: "Output"
+
     PropertyRow {
-        label: "Name"
-        TextField {
-            text: root.editor.state.name
-            validator: RegularExpressionValidator { regularExpression: /[^\\/]+/ }
-            onEdited: v => root.editor.change("Output name", {name: v})
-        }
-    }
-    PropertyRow {
-        label: "Format"
+        label: "Container"
         ComboBox {
-            model: ["png", "jpg", "webp"].map(f => ({text: f.toUpperCase(), value: f}))
-            value: root.editor.state.format
-            onEdited: v => root.editor.change("Output format", {format: v})
+            objectName: "container"
+            model: root.editor.containers
+            filterThreshold: 0
+            value: root.editor.state.container
+            onEdited: v => root.editor.setContainer(v)
         }
     }
     PropertyRow {
-        label: "Resolution"
-        Label { text: root.editor.resultW + " × " + root.editor.resultH + " px" }
+        label: "File name"
+        fill: true
+        RowLayout {
+            spacing: 5
+            TextField {
+                objectName: "outputName"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 40
+                text: root.editor.state.name
+                validator: RegularExpressionValidator { regularExpression: /[^\\/]+/ }
+                live: true
+                onEdited: v => root.editor.update({name: v})
+                onEditFinished: ok => root.editor.commit("Output name", ok)
+            }
+            Label {
+                objectName: "outputSuffix"
+                dim: true
+                text: "." + root.editor.state.format
+            }
+        }
     }
 }

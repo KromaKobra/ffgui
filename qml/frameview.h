@@ -30,11 +30,6 @@ public:
         bounds.moveCenter(m_target.center());
         painter->drawImage(bounds, m_frame);
     }
-    Q_INVOKABLE QString sample(qreal x, qreal y) const
-    {
-        const QPoint pixel(qFloor(x * m_frame.width()), qFloor(y * m_frame.height()));
-        return m_frame.valid(pixel) ? m_frame.pixelColor(pixel).name().toUpper() : QString();
-    }
 
 signals:
     void frameChanged();

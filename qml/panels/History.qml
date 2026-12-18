@@ -22,6 +22,7 @@ Item {
             required property var modelData
             required property int index
             width: ListView.view.width; height: 30
+            enabled: !panel.editor.cropping
             flat: !highlighted; highlighted: index === panel.editor.cursor
             background: Rectangle {
                 radius: 4

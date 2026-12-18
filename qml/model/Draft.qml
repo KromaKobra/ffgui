@@ -24,14 +24,16 @@ QtObject {
         if (tool === "Crop" && (s.w !== w || s.h !== h)) {
             w = s.w; h = s.h
             filter = "crop=" + [w,h,s.x,s.y].join(":") + ":exact=1"
-        } else if (tool === "Resize" && (s.outW !== w || s.outH !== h)) {
-            w = s.outW; h = s.outH
-            filter = "scale=" + w + ":" + h + ":flags=" + s.algorithm
-        } else if (tool === "Transform") {
+        } else if (tool === "Image") {
             const operations = []
+            if (s.outW !== w || s.outH !== h) {
+                w = s.outW
+                h = s.outH
+                operations.push("scale=" + w + ":" + h + ":flags=" + s.algorithm)
+            }
             if (s.turns === 1) operations.push("transpose=clock")
             if (s.turns === 3) operations.push("transpose=cclock")
-            if (s.turns % 2) { w = height; h = width }
+            if (s.turns % 2) { w = s.outH; h = s.outW }
             if (s.flipX !== (s.turns === 2)) operations.push("hflip")
             if (s.flipY !== (s.turns === 2)) operations.push("vflip")
             filter = operations.join(",")

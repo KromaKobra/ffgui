@@ -34,16 +34,23 @@ comparison, zoom and crop guides stay outside the undo history.
 
 - [Draft](../qml/model/Draft.qml) starts from the current output dimensions.
   Apply appends a geometry operation to `state.steps` and records one snapshot.
-  Switching tools drops the draft.
+  Image applies resize before rotate and flip. Crop saves this draft while
+  editing a selection relative to it. Cancel restores the draft. Apply
+  commits both operations together.
 - [Filters.js](../qml/model/Filters.js) composes applied geometry in order,
-  followed by persistent adjustments, color and text. The preview may include
+  followed by persistent adjustments. The preview may include
   a trial operation. The crop draft uses a viewport overlay instead.
 - [Preview](../src/core/preview.cpp) runs FFmpeg asynchronously with one
   pending request. The display buffer is capped at 3072 pixels on its long
   side. Original uses the source image in memory. The preview is uncompressed,
   so lossy formats can look different after encoding.
-- Document sends the committed graph to FFmpeg at full resolution. It passes
-  arguments directly to `QProcess` and writes through `QSaveFile`.
+- [Media](../src/core/media.cpp) discovers FFmpeg muxers and encoders, reads
+  stream indices and tags with ffprobe, and decodes the first video frame if
+  Qt cannot read the source. Still-image extensions come from image2.
+- Document builds one argument list for command display and export. It
+  explicitly maps selected streams and tags, then runs FFmpeg and, for
+  supported still-image tags, Exiv2 with QProcess. A temporary directory
+  beside the destination allows seekable output and an atomic rename.
 
 ## Extending the editor
 

@@ -25,7 +25,7 @@ ApplicationWindow {
         objectName: "document"
         property string exportingState
         onRequestSave: {
-            if (busy) return
+            if (!canExport) return
             saveDialog.selectedFile = target
             saveDialog.open()
         }
@@ -45,34 +45,35 @@ ApplicationWindow {
     }
     FileDialog {
         id: openDialog
-        title: "Open image"
-        nameFilters: ["Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)", "All files (*)"]
+        title: "Open media"
+        nameFilters: ["All files (*)", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff *.avif *.gif)",
+                      "Video (*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.ts)"]
         onAccepted: { doc.load(selectedFile); dock.openPanel("viewport") }
     }
     FileDialog {
         id: saveDialog
         fileMode: FileDialog.SaveFile
-        title: doc.pending ? "Save current edits (" + doc.tool.toLowerCase() + " draft excluded)" : "Export image"
+        title: doc.pending ? "Save current edits (" + doc.tool.toLowerCase() + " draft excluded)" : "Export"
         defaultSuffix: doc.state.format
         nameFilters: [doc.state.format.toUpperCase() + " (*." + doc.state.format + ")"]
         onAccepted: {
             doc.exportingState = JSON.stringify(doc.state)
-            doc.save(doc.filters, selectedFile, doc.state.format)
+            doc.save(doc.filters, selectedFile, doc.state)
         }
     }
     MessageDialog { id: errorDialog; title: "Image editor" }
     MessageDialog {
         id: helpDialog
         title: "Using ffgui"
-        text: "Choose a tool on the left. Apply a crop, resize, transform or straighten to keep it. Escape or switching tools discards the draft.\n\nAdjustments, color and text stay editable until export. Switch between Original and Edited to compare. Saving always uses applied edits.\n\nScroll to zoom, middle-drag to pan and double-click to fit. Drag a number to scrub or click to type."
+        text: "Use Image to resize, rotate, flip or crop. Apply to keep your changes or press Escape to cancel. Finish or cancel a crop before switching tools.\n\nAdjustments stay editable until export. Switch between Original and Edited to compare. Saving always uses applied edits.\n\nScroll to zoom, middle-drag to pan and double-click to fit. Drag a number to scrub or click to type."
     }
 
     menuBar: TitleBar {
         Menu {
             title: "File"
             Action { text: "Open…"; shortcut: StandardKey.Open; enabled: !doc.busy; onTriggered: openDialog.open() }
-            Action { text: "Save as…"; shortcut: StandardKey.SaveAs; enabled: !doc.busy; onTriggered: doc.requestSave() }
-            Action { text: "Save"; shortcut: StandardKey.Save; enabled: !doc.busy; onTriggered: doc.requestSave() }
+            Action { text: "Save as…"; shortcut: StandardKey.SaveAs; enabled: doc.canExport; onTriggered: doc.requestSave() }
+            Action { text: "Save"; shortcut: StandardKey.Save; enabled: doc.canExport; onTriggered: doc.requestSave() }
             MenuSeparator {}
             Action { text: "Quit"; shortcut: "Ctrl+Q"; onTriggered: window.close() }
         }
@@ -80,8 +81,8 @@ ApplicationWindow {
             title: "Edit"
             Action { text: "Undo"; shortcut: StandardKey.Undo; enabled: doc.canUndo; onTriggered: doc.restore(doc.cursor-1) }
             Action { text: "Redo"; shortcut: StandardKey.Redo; enabled: doc.canRedo; onTriggered: doc.restore(doc.cursor+1) }
-            Action { text: "Reset edits"; onTriggered: doc.resetAll() }
-            Action { text: "Copy FFmpeg command"; onTriggered: Clipboard.copy(doc.command(doc.filters, doc.target, false)) }
+            Action { text: "Reset edits"; enabled: !doc.cropping; onTriggered: doc.resetAll() }
+            Action { text: "Copy FFmpeg command"; enabled: doc.canExport; onTriggered: Clipboard.copy(doc.exportCommand) }
         }
         Menu {
             title: "View"
@@ -108,7 +109,7 @@ ApplicationWindow {
             x: 12; spacing: 6
             anchors.verticalCenter: parent.verticalCenter
             Label {
-                text: "ffgui — " + doc.state.name
+                text: "ffgui — " + doc.fileName
                 textFormat: Text.PlainText
                 font.weight: Font.Medium
                 width: Math.min(implicitWidth, window.width-300)
@@ -128,7 +129,7 @@ ApplicationWindow {
             Button { text: "Open…"; iconName: "folder"; enabled: !doc.busy; onClicked: openDialog.open() }
             Button {
                 objectName: "save"
-                text: "Save as…"; primary: true; enabled: !doc.busy
+                text: "Save as…"; primary: true; enabled: doc.canExport
                 onClicked: doc.requestSave()
             }
         }
@@ -141,7 +142,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Escape"
         enabled: doc.tool !== ""
-        onActivated: doc.selectTool("")
+        onActivated: doc.cancel()
     }
     ToolRail {
         id: rail

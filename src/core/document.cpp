@@ -1,37 +1,48 @@
 #include "document.h"
+#include "media.h"
+
+#include <filesystem>
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QImageReader>
 #include <QLocale>
+#include <QRegularExpression>
 
 Document::Document(QObject *parent) : QObject(parent)
 {
-    connect(&m_process, &QProcess::readyReadStandardOutput, this, [this] {
-        const auto data = m_process.readAllStandardOutput();
-        if (m_output.write(data) != data.size())
-            m_process.kill();
-    });
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
-            m_output.cancelWriting();
-            m_output.commit();
+            m_staging.reset();
             emit busyChanged();
-            emit failed(tr("Unable to start FFmpeg. Check that ffmpeg is on PATH."));
+            emit failed(tr("Unable to start %1. Check that it is on PATH.").arg(m_process.program()));
         }
     });
     connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        const bool ok = status == QProcess::NormalExit && code == 0 && m_output.pos() > 0;
-        if (!ok)
-            m_output.cancelWriting();
-        const bool written = m_output.commit();
-        emit busyChanged();
-        if (ok && written)
-            emit saved(m_output.fileName());
-        else {
-            const QString error = QString::fromUtf8(m_process.readAllStandardError()).trimmed();
-            emit failed(error.isEmpty() ? m_output.errorString() : error.left(600));
+        QString error;
+        if (status != QProcess::NormalExit || code || QFileInfo(m_encoded).size() <= 0) {
+            error = QString::fromUtf8(m_process.readAllStandardError()).trimmed().left(600);
+            if (error.isEmpty())
+                error = tr("FFmpeg produced no output. Check the container and selected codecs.");
+        } else if (!m_tagArgs.isEmpty()) {
+            const auto args = m_tagArgs;
+            m_tagArgs.clear();
+            m_process.start("exiv2", args + QStringList{m_encoded});
+            return;
+        } else {
+            // Stage beside the destination so even seekable muxers can publish atomically.
+            std::error_code ec;
+            std::filesystem::rename(QFile(m_encoded).filesystemFileName(),
+                                    QFile(m_target).filesystemFileName(), ec);
+            if (ec)
+                error = QString::fromStdString(ec.message());
         }
+        m_staging.reset();
+        emit busyChanged();
+        if (error.isEmpty())
+            emit saved(m_target);
+        else
+            emit failed(error);
     });
 }
 
@@ -60,13 +71,15 @@ bool Document::open(const QUrl &file)
         return false;
     QImageReader reader(file.toLocalFile());
     reader.setAutoTransform(true);
-    const QImage image = reader.read();
+    QImage image = reader.read();
+    const auto defaults = Media::probe(file.toLocalFile(), image);
     if (image.isNull()) {
         emit failed(tr("Could not open %1. %2").arg(file.fileName(), reader.errorString()));
         return false;
     }
     m_image = image.convertToFormat(QImage::Format_ARGB32);
     m_source = file;
+    m_defaults = defaults;
     int counts[4][256] = {};
     for (int y = 0; y < m_image.height(); ++y) {
         const auto line = reinterpret_cast<const QRgb *>(m_image.constScanLine(y));
@@ -89,39 +102,106 @@ bool Document::open(const QUrl &file)
     return true;
 }
 
-QString Document::sampleColor(int x, int y) const
+QVariantList Document::containers() const
 {
-    return m_image.valid(x, y) ? m_image.pixelColor(x, y).name().toUpper() : QString();
+    return Media::containers();
+}
+
+QStringList Document::encoders(const QString &type) const
+{
+    return Media::encoders(type);
+}
+
+QVariantMap Document::outputFormat(const QString &container) const
+{
+    return Media::outputFormat(container);
 }
 
 QUrl Document::suggestedPath(const QString &name, const QString &format) const
 {
-    const QString base = QFileInfo(name).completeBaseName();
-    const auto input = QFileInfo(m_source.toLocalFile());
-    const QString suffix = base == input.completeBaseName() ? "-edited" : "";
-    return QUrl::fromLocalFile(input.dir().filePath(base + suffix + "." + format));
+    const auto dir = QFileInfo(m_source.toLocalFile()).dir();
+    return QUrl::fromLocalFile(dir.filePath(name + "." + format));
 }
 
-static QString quote(QString path)
+static QStringList arguments(const QString &source, const QString &filters, const QVariantMap &settings)
 {
-    return "'" + path.replace("'", "'\\''") + "'";
+    QStringList args{"-nostdin", "-v", "error", "-n", "-protocol_whitelist", "file,pipe", "-i", source};
+    // Output stream numbers change whenever an earlier input stream is excluded.
+    QMap<int, int> mapped;
+    for (const auto &item : settings.value("streams").toList()) {
+        const auto stream = item.toMap();
+        if (!stream.value("included").toBool())
+            continue;
+        const int index = stream.value("index").toInt();
+        const auto output = QString::number(mapped.size());
+        mapped.insert(index, mapped.size());
+        args << "-map" << "0:" + QString::number(index);
+        const auto codec = stream.value("codec").toString();
+        if (!codec.isEmpty() && codec != "auto")
+            args << "-c:" + output << codec;
+        if (!filters.isEmpty() && stream.value("type") == "video")
+            args << "-filter:" + output << filters;
+    }
+    if (mapped.isEmpty())
+        return {};
+
+    args << "-map_metadata" << "-1" << "-map_metadata:s" << "-1" << "-map_chapters" << "-1";
+    for (const auto &item : settings.value("metadata").toList()) {
+        const auto tag = item.toMap();
+        const int stream = tag.value("stream", -1).toInt();
+        if (stream >= 0 && !mapped.contains(stream))
+            continue;
+        const auto key = tag.value("key").toString().trimmed();
+        if (key.isEmpty() || key.contains('='))
+            continue;
+        args << (stream < 0 ? "-metadata" : "-metadata:s:" + QString::number(mapped.value(stream)))
+             << key + "=" + tag.value("value").toString();
+    }
+    const auto muxer = settings.value("muxer").toString();
+    if (muxer == "image2")
+        args << "-frames:v" << "1" << "-update" << "1";
+    if (muxer == "mp4" || muxer == "mov")
+        args << "-movflags" << "use_metadata_tags";
+    args << "-f" << muxer;
+    return args;
 }
 
-QString Document::command(const QString &filters, const QUrl &target, bool compact) const
+static QString quote(QString value)
 {
-    auto path = [compact](const QUrl &file) {
-        return quote(compact ? file.fileName() : file.toLocalFile());
-    };
-    const QString vf = filters.isEmpty() ? "" : " -vf " + quote(filters);
-    return "ffmpeg -n -i " + path(m_source) + vf + " -frames:v 1 " + path(target);
+    return "'" + value.replace("'", "'\\''") + "'";
 }
 
-void Document::save(const QString &filters, const QUrl &target, const QString &format)
+static QString shellCommand(const QString &program, QStringList args)
+{
+    static const QRegularExpression special("[^a-zA-Z0-9_./:-]");
+    for (auto &arg : args)
+        if (arg.isEmpty() || arg.contains(special))
+            arg = quote(arg);
+    return program + " " + args.join(' ');
+}
+
+QString Document::command(const QString &filters, const QUrl &target, const QVariantMap &settings) const
+{
+    auto args = arguments(m_source.toLocalFile(), filters, settings);
+    if (args.isEmpty())
+        return {};
+    args << target.toLocalFile();
+    auto result = shellCommand("ffmpeg", args);
+    auto tags = Media::imageTagArguments(settings);
+    if (!tags.isEmpty()) {
+        tags << target.toLocalFile();
+        result += " && " + shellCommand("exiv2", tags);
+    }
+    return result;
+}
+
+void Document::save(const QString &filters, const QUrl &target, const QVariantMap &settings)
 {
     if (busy())
         return;
     const QString path = target.toLocalFile();
-    const QString codec = format == "jpg" ? "mjpeg" : format == "webp" ? "libwebp" : "png";
+    const auto format = settings.value("format").toString();
+    const auto muxer = settings.value("muxer").toString();
     if (path.isEmpty() || !path.endsWith("." + format, Qt::CaseInsensitive)) {
         emit failed(tr("Choose a local file with the .%1 extension.").arg(format));
         return;
@@ -130,16 +210,26 @@ void Document::save(const QString &filters, const QUrl &target, const QString &f
         emit failed(tr("Choose a different file to preserve your original."));
         return;
     }
-    m_output.setFileName(path);
-    if (!m_output.open(QIODevice::WriteOnly)) {
-        emit failed(m_output.errorString());
+    const auto args = arguments(m_source.toLocalFile(), filters, settings);
+    if (args.isEmpty()) {
+        emit failed(tr("Include at least one stream."));
         return;
     }
+    static const QStringList special{"dash", "hds", "hls", "segment", "stream_segment", "ssegment",
+        "smoothstreaming", "tee", "webm_chunk", "rtp", "rtp_mpegts", "rtsp", "sap", "whip", "null"};
+    if (muxer.isEmpty() || special.contains(muxer)) {
+        emit failed(tr("This muxer needs a different destination. Export supports a single local file."));
+        return;
+    }
+    auto staging = std::make_unique<QTemporaryDir>(QFileInfo(path).dir().filePath(".ffgui-XXXXXX"));
+    if (!staging->isValid()) {
+        emit failed(staging->errorString());
+        return;
+    }
+    m_staging = std::move(staging);
+    m_target = path;
+    m_tagArgs = Media::imageTagArguments(settings);
+    m_encoded = m_staging->filePath("output." + format);
     emit busyChanged();
-    // Stream a single encoded frame to an atomic file. No shell interprets paths or filters.
-    QStringList args{"-nostdin", "-v", "error", "-i", m_source.toLocalFile()};
-    if (!filters.isEmpty())
-        args << "-vf" << filters;
-    args << "-frames:v" << "1" << "-c:v" << codec << "-f" << "image2pipe" << "pipe:1";
-    m_process.start("ffmpeg", args);
+    m_process.start("ffmpeg", args + QStringList{m_encoded});
 }

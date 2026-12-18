@@ -63,9 +63,9 @@ Section {
         fill: true
         RowLayout {
             spacing: 3
-            readonly property bool modified: root.s.w !== root.editor.resultW || root.s.h !== root.editor.resultH
+            readonly property bool modified: root.s.w !== root.editor.draft.width || root.s.h !== root.editor.draft.height
             function reset() {
-                root.editor.draft.update({w: root.editor.resultW, h: root.editor.resultH,
+                root.editor.draft.update({w: root.editor.draft.width, h: root.editor.draft.height,
                                                    x: 0, y: 0, ratio: 0, aspect: "Free"})
             }
             VectorField {

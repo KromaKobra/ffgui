@@ -72,7 +72,8 @@ void Preview::start()
         graph += QString(",scale=%1:%2").arg(m_bufferSize.width()).arg(m_bufferSize.height());
     }
     m_process.start("ffmpeg", {"-nostdin", "-v", "error", "-filter_threads", "2",
-                               "-i", m_running.source.toLocalFile(), "-vf", graph,
+                               "-protocol_whitelist", "file,pipe",
+                               "-i", m_running.source.toLocalFile(), "-map", "0:v:0", "-vf", graph,
                                "-frames:v", "1", "-c:v", "rawvideo", "-pix_fmt", "rgba",
                                "-f", "rawvideo", "pipe:1"});
 }

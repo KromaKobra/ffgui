@@ -6,7 +6,6 @@ import Quilt.Controls
 Section {
     id: root
     required property Editor editor
-    readonly property bool colorTool: editor.tool === "Color"
     title: editor.tool
 
     component Adjustment: PropertyRow {
@@ -44,22 +43,21 @@ Section {
         }
     }
     Adjustment {
-        visible: !root.colorTool; label: "Brightness"; keyName: "brightness"
+        label: "Brightness"; keyName: "brightness"
         base: 0; low: -1; high: 1
     }
-    Adjustment { visible: !root.colorTool; label: "Contrast"; keyName: "contrast" }
-    Adjustment { visible: !root.colorTool; label: "Gamma"; keyName: "gamma"; low: 0.1; high: 3 }
+    Adjustment { label: "Contrast"; keyName: "contrast" }
+    Adjustment { label: "Gamma"; keyName: "gamma"; low: 0.1; high: 3 }
     Adjustment {
-        visible: root.colorTool; label: "Saturation"; keyName: "saturation"
+        label: "Saturation"; keyName: "saturation"
         enabled: !root.editor.state.grayscale
     }
     Adjustment {
-        visible: root.colorTool; label: "Hue"; keyName: "hue"
+        label: "Hue"; keyName: "hue"
         enabled: !root.editor.state.grayscale
         base: 0; low: -180; high: 180; increment: 1
     }
     PropertyRow {
-        visible: root.colorTool
         label: "Grayscale"
         Switch {
             objectName: "grayscale"
