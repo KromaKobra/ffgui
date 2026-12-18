@@ -109,6 +109,70 @@ private slots:
         QCOMPARE(line.rowCount(), 2);
         QCOMPARE(line.selected(), 0);
     }
+
+    void volumeClamps()
+    {
+        Timeline line;
+        QCOMPARE(line.volume(), 100);
+        QSignalSpy changed(&line, &Timeline::volumeChanged);
+        line.setVolume(140);
+        QCOMPARE(changed.count(), 0);
+        line.setVolume(-5);
+        QCOMPARE(line.volume(), 0);
+        QCOMPARE(changed.count(), 1);
+    }
+
+    void audibleFollowsIncludedAudio()
+    {
+        Timeline line;
+        line.importSources({Media::Source{}}, 0, {track("video", 0, 0), track("audio", 0, 1)});
+        QVERIFY(line.audible());
+        line.sync({track("video", 0, 0), track("audio", 0, 1, false)});
+        QVERIFY(!line.audible());
+    }
+
+    // A stand-in ffplay logs its arguments, so no sound is played.
+    void volumeReachesPlayer()
+    {
+        QTemporaryDir dir;
+        QFile player(dir.filePath("ffplay"));
+        QVERIFY(player.open(QIODevice::WriteOnly));
+        player.write("#!/bin/sh\necho \"$*\" >> \"$FFPLAY_LOG\"\nexec sleep 10\n");
+        player.close();
+        QVERIFY(player.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto path = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] { qputenv("PATH", path); qunsetenv("FFPLAY_LOG"); });
+        qputenv("PATH", dir.path().toLocal8Bit() + ':' + path);
+        qputenv("FFPLAY_LOG", dir.filePath("log").toLocal8Bit());
+        const auto launches = [&] {
+            QFile log(dir.filePath("log"));
+            return log.open(QIODevice::ReadOnly) ? QString::fromUtf8(log.readAll()).split('\n', Qt::SkipEmptyParts)
+                                                 : QStringList{};
+        };
+
+        Timeline line;
+        auto audio = track("audio", 0, 0);
+        audio["seconds"] = 30.0;
+        line.importSources({Media::Source{}}, 0, {audio});
+        line.setVolume(40);
+        line.togglePlayback();
+        QTRY_COMPARE(launches().size(), 1);
+        QVERIFY(launches()[0].contains("-volume 40 "));
+        QVERIFY(launches()[0].contains("-ss 0.000000 "));
+
+        // A drag relaunches once, with the final volume, at the playhead.
+        for (int v = 39; v >= 20; --v) line.setVolume(v);
+        QTRY_COMPARE(launches().size(), 2);
+        QVERIFY(line.playing());
+        QVERIFY(launches()[1].contains("-volume 20 "));
+        QVERIFY(!launches()[1].contains("-ss 0.000000 "));
+
+        // Pausing drops a pending relaunch.
+        line.setVolume(80);
+        line.pause();
+        QTest::qWait(250);
+        QCOMPARE(launches().size(), 2);
+    }
 };
 
 QTEST_MAIN(TimelineTest)

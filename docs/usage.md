@@ -19,6 +19,9 @@ their own duration. Stills span the timeline.
 - With the timeline focused, use Space to play or pause, and Left or Right
   to step one frame. Audio-only timelines step by 10 milliseconds. The
   preview plays the first included audio stream through `ffplay`.
+- The volume slider in the timeline toolbar sets how loud playback is. It
+  never changes the exported audio. A change during playback takes effect
+  after a brief gap in the sound.
 - **Add media** stacks more files. Undo and Redo can remove and restore
   additions. Scroll vertically for more tracks. **View → Timeline** reopens
   the panel if closed.

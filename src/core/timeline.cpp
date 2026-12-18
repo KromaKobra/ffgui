@@ -12,6 +12,17 @@ Timeline::Timeline(QObject *parent) : QAbstractListModel(parent)
     connect(&m_audio, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) emit audioError();
     });
+    // ffplay only reads its volume at launch, so a change during playback relaunches it
+    // at the playhead. The delay keeps a drag from relaunching on every step.
+    m_volumeTimer.setSingleShot(true);
+    m_volumeTimer.setInterval(120);
+    connect(&m_volumeTimer, &QTimer::timeout, this, [this] {
+        // Nothing to do once the audio track has ended before the timeline.
+        if (!playing() || m_audio.state() == QProcess::NotRunning) return;
+        m_audio.kill();
+        m_audio.waitForFinished(500);
+        startAudio();
+    });
 }
 
 Timeline::~Timeline()
@@ -251,20 +262,35 @@ void Timeline::pause()
 {
     if (!playing()) return;
     m_timer.stop();
+    m_volumeTimer.stop();
     if (m_audio.state() != QProcess::NotRunning) m_audio.kill();
     emit playingChanged();
+}
+
+void Timeline::setVolume(int percent)
+{
+    const int next = qBound(0, percent, 100);
+    if (next == m_volume) return;
+    m_volume = next;
+    emit volumeChanged();
+    if (playing()) m_volumeTimer.start();
+}
+
+void Timeline::startAudio()
+{
+    const int audio = first("audio", true);
+    if (audio < 0 || m_audio.state() != QProcess::NotRunning) return;
+    m_audio.start("ffplay", {"-loglevel", "error", "-nodisp", "-autoexit", "-vn",
+        "-volume", QString::number(m_volume),
+        "-protocol_whitelist", "file,pipe", "-ss", QString::number(position(), 'f', 6),
+        "-ast", m_tracks[audio].value("local").toString(), source(audio).url.toLocalFile()});
 }
 
 void Timeline::togglePlayback()
 {
     if (playing() || !duration()) { pause(); return; }
     if (position() >= duration()) moveTo(0);
-    const int audio = first("audio", true);
-    if (audio >= 0 && m_audio.state() == QProcess::NotRunning) {
-        m_audio.start("ffplay", {"-loglevel", "error", "-nodisp", "-autoexit", "-vn",
-            "-protocol_whitelist", "file,pipe", "-ss", QString::number(position(), 'f', 6),
-            "-ast", m_tracks[audio].value("local").toString(), source(audio).url.toLocalFile()});
-    }
+    startAudio();
     m_start = position();
     m_clock.start();
     m_timer.start();

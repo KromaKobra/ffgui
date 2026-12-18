@@ -19,6 +19,10 @@ class Timeline : public QAbstractListModel
     Q_PROPERTY(qint64 frame READ frame NOTIFY positionChanged)
     Q_PROPERTY(qint64 frameCount READ frameCount NOTIFY timingChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
+    // Preview loudness in percent. Monitoring only: never part of an edit or export.
+    Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY volumeChanged)
+    // Whether playback has an included audio track to play.
+    Q_PROPERTY(bool audible READ audible NOTIFY timingChanged)
     // The track shown in the inspector. Any stream type can be selected.
     Q_PROPERTY(int selected READ selected NOTIFY selectedChanged)
     Q_PROPERTY(QVariantMap selectedTrack READ selectedTrack NOTIFY selectedChanged)
@@ -53,6 +57,9 @@ public:
     qint64 frame() const;
     qint64 frameCount() const;
     bool playing() const { return m_timer.isActive(); }
+    int volume() const { return m_volume; }
+    void setVolume(int percent);
+    bool audible() const { return first("audio", true) >= 0; }
     int selected() const { return m_selected; }
     QVariantMap selectedTrack() const;
     int visual() const { return m_visual; }
@@ -71,11 +78,13 @@ signals:
     void visualChanged();
     void selectedChanged();
     void playingChanged();
+    void volumeChanged();
     void audioError();
 
 private:
     void updateTiming();
     void moveTo(double seconds);
+    void startAudio();
     int first(const QString &type, bool includedOnly) const;
     const Media::Source &source(int row) const;
     QList<Media::Source> m_sources;
@@ -89,4 +98,6 @@ private:
     QElapsedTimer m_clock;
     double m_start = 0;
     QProcess m_audio;
+    int m_volume = 100;
+    QTimer m_volumeTimer;
 };

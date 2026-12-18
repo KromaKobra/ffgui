@@ -502,6 +502,18 @@ private slots:
         press("timelineRuler", 0.75);
         QVERIFY(qAbs(line->position() - 1.5) < .01);
         capture("audio");
+        const auto state = eval("JSON.stringify(doc.state)").toString();
+        press("playbackVolume", 0.5);
+        QVERIFY(qAbs(line->volume() - 50) <= 2);
+        QCOMPARE(visibleItem("playbackVolume")->property("value").toInt(), line->volume());
+        QCOMPARE(eval("JSON.stringify(doc.state)").toString(), state);
+        capture("volume");
+        // The transport keys still work after using the slider.
+        line->seek(0.);
+        QTest::keyClick(window, Qt::Key_Space);
+        QVERIFY(line->playing());
+        QTest::keyClick(window, Qt::Key_Space);
+        QVERIFY(!line->playing());
         line->seek(0.);
         press("playPause");
         QVERIFY(line->playing());

@@ -20,6 +20,9 @@ Item {
     readonly property int trackHeight: Math.max(24, Math.min(39,
         Math.floor((tracks.height + tracks.spacing) / Math.max(1, tracks.count)) - tracks.spacing))
     readonly property bool compact: trackHeight < 36
+    readonly property bool showVolume: timed && timeline.audible && width > 390
+    // Toolbar width the volume control takes from the time and frame labels.
+    readonly property real volumeSpace: showVolume ? 110 : 0
 
     function scrub(x: real) {
         timeline.seek((x - gutter) / rail * timeline.duration)
@@ -60,7 +63,7 @@ Item {
             text: panel.timed ? panel.timeline.timecode(panel.timeline.position) : tracks.count ? "Still" : ""
         }
         Label {
-            visible: panel.timed && panel.width > 370
+            visible: panel.timed && panel.width > 370 + panel.volumeSpace
             dim: true
             font.family: "monospace"
             font.pixelSize: 11
@@ -68,13 +71,31 @@ Item {
         }
         Label {
             Layout.leftMargin: 10
-            visible: panel.timeline.rate > 0 && panel.width > 540
+            visible: panel.timeline.rate > 0 && panel.width > 540 + panel.volumeSpace
             dim: true
             font.pixelSize: 11
             text: "Frame " + (panel.timeline.frame + 1) + " / " + panel.timeline.frameCount
                   + "    " + Number(panel.timeline.rate.toFixed(3)) + " fps"
         }
         Item { Layout.fillWidth: true }
+        Icon {
+            visible: panel.showVolume
+            path: panel.timeline.volume ? "M1.5 4.5 H3.5 L6.5 2 V10 L3.5 7.5 H1.5 Z M8.5 4 A2.8 2.8 0 0 1 8.5 8"
+                                        : "M1.5 4.5 H3.5 L6.5 2 V10 L3.5 7.5 H1.5 Z M8.5 4.5 L11 7.5 M11 4.5 L8.5 7.5"
+        }
+        Slider {
+            objectName: "playbackVolume"
+            Layout.preferredWidth: 80
+            Layout.rightMargin: 8
+            visible: panel.showVolume
+            from: 0; to: 100; stepSize: 1
+            value: panel.timeline.volume
+            message: "Playback volume " + panel.timeline.volume + "%. Exports are not affected."
+            Accessible.name: "Playback volume"
+            onEdited: v => panel.timeline.volume = v
+            // Give the transport keys back to the timeline after a drag.
+            onPressedChanged: if (!pressed) panel.forceActiveFocus()
+        }
         Button {
             objectName: "addMedia"
             text: "Add media"
