@@ -5,3 +5,7 @@
 /CMakeUserPresets.json
 *.user
 *.user.*
+/assets/*
+!/assets/portrait.png
+!/assets/logo-64-transparent.png
+!/assets/logo-512-transparent.png

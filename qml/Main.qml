@@ -80,6 +80,7 @@ ApplicationWindow {
     }
 
     menuBar: TitleBar {
+        icon: Qt.resolvedUrl("assets/logo-64.png")
         Menu {
             title: "File"
             Action { text: "Open…"; shortcut: StandardKey.Open; enabled: !doc.busy && !doc.loading; onTriggered: window.openMedia(false) }

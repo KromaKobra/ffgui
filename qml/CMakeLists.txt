@@ -1,5 +1,13 @@
 set_source_files_properties(EditorTheme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
+# The logo lives outside this directory, so give it a path inside the module.
+set(logo_files)
+foreach(size 64 512)
+    set(logo "${PROJECT_SOURCE_DIR}/assets/logo-${size}-transparent.png")
+    set_source_files_properties("${logo}" PROPERTIES QT_RESOURCE_ALIAS "assets/logo-${size}.png")
+    list(APPEND logo_files "${logo}")
+endforeach()
+
 qt_add_qml_module(editor_ui STATIC
     URI FFgui
     DEPENDENCIES FFgui.Core FFgui.Timeline
@@ -26,6 +34,7 @@ qt_add_qml_module(editor_ui STATIC
         panels/export/StreamsSection.qml
         panels/export/MetadataSection.qml
         panels/export/CommandSection.qml
+    RESOURCES ${logo_files}
 )
 
 target_include_directories(editor_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
