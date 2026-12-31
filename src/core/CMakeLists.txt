@@ -1,4 +1,14 @@
-add_library(media_core STATIC media.h media.cpp composition.cpp)
+add_library(media_core STATIC
+    media.h
+    media.cpp
+    composition.cpp
+    cuts.h
+    cuts.cpp
+    packets.h
+    packets.cpp
+    exportplan.h
+    exportplan.cpp
+)
 target_link_libraries(media_core PUBLIC Qt6::Gui)
 target_include_directories(media_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
@@ -15,6 +25,8 @@ qt_add_qml_module(editor_core STATIC
         proxies.h
         videostream.cpp
         videostream.h
+        framecache.cpp
+        framecache.h
         decoder.cpp
         decoder.h
         ringbuffer.h

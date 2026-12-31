@@ -12,7 +12,7 @@ ComboBox {
 
     objectName: "codec" + trackId
     value: codec
-    model: editor.encoderChoices(streamType)
+    model: editor.encoderChoices(streamType, !!editor.state.streams[trackId]?.image)
     // Qt resets the index when the model changes, even if the
     // new model and value arrive in the same binding update.
     function syncCodec() { currentIndex = model.indexOf(value) }

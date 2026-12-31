@@ -122,6 +122,120 @@ private slots:
         QCOMPARE(changed.count(), 1);
     }
 
+    // One second at ten frames per second.
+    static QVariantList film()
+    {
+        auto picture = track("video", 0, 0);
+        picture.insert({{"rate", 10.}, {"frames", 10}});
+        return {picture, track("audio", 0, 1)};
+    }
+
+    static Ranges ranges(const QVariantList &list) { return Cuts::fromVariant(list); }
+
+    void cutsSnapToFrames()
+    {
+        Timeline line;
+        line.importSources({Media::Source{}}, 0, film());
+        QCOMPARE(line.editedDuration(), 1.);
+        QCOMPARE(ranges(line.cutsWith(0.12, 0.38)), (Ranges{{0.1, 0.4}}));
+        QCOMPARE(ranges(line.cutsWith(0.72, 5)), (Ranges{{0.7, 1}}));
+        QVERIFY(line.cutsWith(0.42, 0.38).isEmpty());
+        // Something always has to stay.
+        QVERIFY(line.cutsWith(0, 1).isEmpty());
+        QSignalSpy changed(&line, &Timeline::cutsChanged);
+        line.sync(film(), line.cutsWith(0.1, 0.4));
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(line.editedDuration(), 0.7);
+        QCOMPARE(ranges(line.cutsWith(0.4, 0.5)), (Ranges{{0.1, 0.5}}));
+        QVERIFY(line.cutsWith(0, 0.1).size() == 1 && line.cutsWith(0.4, 1).size() == 1);
+        line.sync(film(), line.cutsWith(0, 0.1));
+        QVERIFY(line.cutsWith(0.4, 1).isEmpty());
+    }
+
+    void cutEdgesStopAtNeighbours()
+    {
+        Timeline line;
+        line.importSources({Media::Source{}}, 0, film());
+        line.sync(film(), Cuts::toVariant({{0.1, 0.3}, {0.6, 0.8}}));
+        QCOMPARE(ranges(line.cutsMoved(1, 0.44, 0.8)), (Ranges{{0.1, 0.3}, {0.4, 0.8}}));
+        QCOMPARE(ranges(line.cutsMoved(1, 0.05, 0.8)), (Ranges{{0.1, 0.3}, {0.3, 0.8}}));
+        QCOMPARE(ranges(line.cutsMoved(0, 0.1, 0.9)), (Ranges{{0.1, 0.6}, {0.6, 0.8}}));
+        // An edge cannot pass the other one.
+        QCOMPARE(ranges(line.cutsMoved(1, 0.95, 0.8)), (Ranges{{0.1, 0.3}, {0.7, 0.8}}));
+        QCOMPARE(ranges(line.cutsMoved(1, 0.6, 0.2)), (Ranges{{0.1, 0.3}, {0.6, 0.7}}));
+        QCOMPARE(ranges(line.cutsWithout(0)), (Ranges{{0.6, 0.8}}));
+        line.seek(0.65);
+        QCOMPARE(line.cutAtPlayhead(), 1);
+        line.seek(0.8);
+        QCOMPARE(line.cutAtPlayhead(), -1);
+        // Dragging the last kept frame away is refused.
+        line.sync(film(), Cuts::toVariant({{0, 0.9}}));
+        QCOMPARE(ranges(line.cutsMoved(0, 0, 1)), (Ranges{{0, 0.9}}));
+    }
+
+    void marksInEitherOrder()
+    {
+        Timeline line;
+        line.importSources({Media::Source{}}, 0, film());
+        QVERIFY(!line.marked());
+        // Marks include the frame that is on screen.
+        line.seek(0.72);
+        line.markEnd();
+        QVERIFY(line.marked());
+        QCOMPARE(line.markFrom(), 0.);
+        QCOMPARE(line.markTo(), 0.8);
+        line.seek(0.3);
+        line.markStart();
+        QCOMPARE(line.markFrom(), 0.3);
+        QCOMPARE(line.markTo(), 0.8);
+        // A start behind the end begins a new selection that runs to the end.
+        line.seek(0.9);
+        line.markStart();
+        QCOMPARE(line.markFrom(), 0.9);
+        QCOMPARE(line.markTo(), 1.);
+        line.clearMark();
+        QVERIFY(!line.marked());
+    }
+
+    void marksWhatIsEncoded()
+    {
+        Timeline line;
+        auto tracks = film();
+        auto picture = tracks[0].toMap();
+        picture["codec"] = "copy";
+        tracks[0] = picture;
+        line.importSources({Media::Source{}}, 0, tracks);
+        const auto encoded = [&](int row) { return ranges(line.data(line.index(row), Timeline::Encoded).toList()); };
+        QCOMPARE(encoded(0), Ranges{});
+        // The sound uses an encoder here.
+        QCOMPARE(encoded(1), (Ranges{{0, 1}}));
+        QCOMPARE(line.encodedDuration(), 0.);
+        line.sync(tracks, {}, true);
+        QCOMPARE(encoded(0), (Ranges{{0, 1}}));
+        QCOMPARE(line.encodedDuration(), 1.);
+        // Without a packet list, a cut re-encodes everything that stays.
+        line.sync(tracks, Cuts::toVariant({{0.2, 0.5}}));
+        QCOMPARE(encoded(0), (Ranges{{0, 0.2}, {0.5, 1}}));
+    }
+
+    // Files that join a project with cuts are read as well.
+    void indexesLaterInputs()
+    {
+        Media::Source first, second;
+        first.url = QUrl::fromLocalFile("/nowhere/first.mp4");
+        second.url = QUrl::fromLocalFile("/nowhere/second.mp4");
+        const auto cuts = Cuts::toVariant({{0.2, 0.5}});
+        Timeline line;
+        line.importSources({first}, 0, film());
+        QVERIFY(!line.indexing());
+        line.sync(film(), cuts);
+        QVERIFY(line.indexing());
+        QTRY_VERIFY(!line.indexing());
+        line.importSources({second}, 1, film() + QVariantList{track("video", 1, 0)}, cuts);
+        QVERIFY(line.indexing());
+        QTRY_VERIFY(!line.indexing());
+    }
+
     void audibleFollowsIncludedAudio()
     {
         Timeline line;

@@ -38,14 +38,15 @@ class PlaybackTest : public QObject
         return source;
     }
 
-    static void load(Timeline &line, const QString &path, bool sound, double soundSeconds = frames / fps)
+    static void load(Timeline &line, const QString &path, bool sound, double soundSeconds = frames / fps,
+                     const Ranges &cuts = {})
     {
         QVariantList tracks{QVariantMap{{"type", "video"}, {"input", 0}, {"local", 0}, {"included", true},
             {"seconds", frames / fps}, {"rate", fps}, {"frames", frames}}};
         if (sound)
             tracks.append(QVariantMap{{"type", "audio"}, {"input", 0}, {"local", 1}, {"included", true},
                                       {"seconds", soundSeconds}});
-        line.importSources({source(path)}, 0, tracks);
+        line.importSources({source(path)}, 0, tracks, Cuts::toVariant(cuts));
         line.player()->setView({}, {320, 240});
     }
 
@@ -119,6 +120,116 @@ private slots:
         for (int i = 1; i < seen.size(); ++i)
             QVERIFY2(qAbs(seen[i].time - seen[i].index / fps) < 0.05, qPrintable(QString::number(seen[i].time)));
         QCOMPARE(line.player()->audio().underruns(), 0);
+    }
+
+    void skipsCuts_data()
+    {
+        QTest::addColumn<bool>("sound");
+        QTest::addColumn<QList<int>>("limits");
+        // Frame numbers where cuts start and end, in turn.
+        const QList<int> few{0, 20, 50, 70}, end{40, 60, 100, 120};
+        QTest::newRow("with sound") << true << few;
+        QTest::newRow("silent") << false << few;
+        QTest::newRow("up to the end") << true << end;
+        // More ranges than one decoder takes on.
+        QTest::newRow("many") << true << QList<int>{12, 17, 29, 34, 46, 51, 63, 68, 80, 85, 97, 102};
+    }
+    void skipsCuts()
+    {
+        QFETCH(bool, sound);
+        QFETCH(QList<int>, limits);
+        Ranges cuts;
+        QList<int> wanted;
+        for (int i = 0; i < limits.size(); i += 2) cuts.append({limits[i] / fps, limits[i + 1] / fps});
+        for (int i = 0; i < frames; ++i)
+            if (std::none_of(cuts.cbegin(), cuts.cend(), [i](const Range &cut) { return i + 0.5 > cut.from * fps && i + 0.5 < cut.to * fps; }))
+                wanted.append(i);
+        Timeline line;
+        load(line, clip(sound ? "sound" : "silent"), sound, frames / fps, cuts);
+        QList<Seen> seen;
+        watch(line, seen);
+        line.togglePlayback();
+        QTRY_VERIFY_WITH_TIMEOUT(!seen.isEmpty(), 5000);
+        QElapsedTimer real;
+        real.start();
+        QTRY_VERIFY_WITH_TIMEOUT(!line.playing(), 6000);
+        QVERIFY2(qAbs(real.elapsed() - wanted.size() / fps * 1000) < 250, qPrintable(QString::number(real.elapsed())));
+        // Every picture is the right one for its place, and the playhead is on it in the source.
+        for (int i = 0; i < seen.size(); ++i) {
+            QCOMPARE(seen[i].number, wanted.value(int(seen[i].index)));
+            if (i) QVERIFY2(seen[i].index > seen[i - 1].index, qPrintable(QString::number(seen[i].index)));
+        }
+        QVERIFY2(seen.size() >= wanted.size() * 0.95, qPrintable(QString::number(seen.size())));
+        QCOMPARE(seen.last().number, wanted.last());
+        QCOMPARE(line.player()->audio().underruns(), 0);
+        // It ends on a frame that stays, and Play starts over.
+        QCOMPARE(line.cutAtPlayhead(), -1);
+        seen.clear();
+        line.togglePlayback();
+        QTRY_VERIFY_WITH_TIMEOUT(!seen.isEmpty(), 5000);
+        QCOMPARE(seen.first().number, wanted.first());
+    }
+
+    void playsOnFromInsideACut()
+    {
+        Timeline line;
+        load(line, clip("sound"), true, frames / fps, {{30 / fps, 60 / fps}});
+        QList<Seen> seen;
+        watch(line, seen);
+        line.seek(45 / fps);
+        QCOMPARE(line.cutAtPlayhead(), 0);
+        line.togglePlayback();
+        QTRY_VERIFY_WITH_TIMEOUT(seen.size() > 3, 5000);
+        QCOMPARE(seen.first().number, 60);
+        // Resuming needs no new decoder after a cut either.
+        line.pause();
+        const auto shown = seen.size();
+        QElapsedTimer wait;
+        wait.start();
+        line.togglePlayback();
+        QTRY_VERIFY_WITH_TIMEOUT(seen.size() > shown, 2000);
+        QVERIFY2(wait.elapsed() < 120, qPrintable(QString::number(wait.elapsed())));
+        QCOMPARE(seen[shown].number, seen[shown - 1].number + 1);
+    }
+
+    // Holding an arrow key repeats about 30 times a second.
+    void stepsWithoutWaiting()
+    {
+        Timeline line;
+        load(line, clip("sound"), true);
+        auto *player = line.player();
+        line.seek(40 / fps);
+        // The first step has nothing to go by. Later ones find their frame waiting.
+        line.step(1);
+        QTRY_COMPARE_WITH_TIMEOUT(player->hasFrame() ? number(player->frame(), false) : -1, 41, 3000);
+        QVERIFY(player->holding());
+        const auto walk = [&](int from, int direction, int steps) {
+            for (int i = 1; i <= steps; ++i) {
+                QTest::qWait(33);
+                line.step(direction);
+                QCOMPARE(line.frame(), from + direction * i);
+                QElapsedTimer wait;
+                wait.start();
+                while (number(player->frame(), false) != from + direction * i && wait.elapsed() < 1000) QTest::qWait(1);
+                QVERIFY2(wait.elapsed() < 50, qPrintable(QString("frame %1 took %2 ms").arg(from + direction * i).arg(wait.elapsed())));
+            }
+        };
+        QTest::qWait(300);
+        walk(41, 1, 30);
+        walk(71, -1, 45);
+        walk(26, 1, 5);
+        // Edits apply to these frames as well.
+        player->setView("negate", {320, 240});
+        line.step(1);
+        QTRY_COMPARE_WITH_TIMEOUT(number(player->frame(), true), 32, 3000);
+        // The ends of the clip.
+        line.seek(1 / fps);
+        for (int i = 0; i < 3; ++i) line.step(-1);
+        QCOMPARE(line.frame(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(number(player->frame(), true), 0, 3000);
+        // Anything else ends the walk.
+        line.seek(2);
+        QVERIFY(!player->holding());
     }
 
     void pauseResumesAtOnce()

@@ -6,7 +6,7 @@ From the repository root, with the [dependencies](../README.md#run-locally) inst
 
 ```sh
 cmake -S . -B build
-cmake --build build --target ffgui-images editor-test document-test composition-test timeline-test playback-test proxies-test editor_ui_qmllint timeline_ui_qmllint --parallel 6
+cmake --build build --target ffgui-images editor-test document-test composition-test cuts-test export-test timeline-test playback-test proxies-test editor_ui_qmllint timeline_ui_qmllint --parallel 6
 ctest --test-dir build --output-on-failure --parallel 4
 ```
 
@@ -22,6 +22,11 @@ The QML language server and linter also look in `build/` for generated modules.
 - [Playback tests](../tests/tst_playback.cpp) play generated clips in real
   time and compare every picture with the clock. CTest runs them alone, so
   that load from other suites cannot cause late frames.
+- [Cut tests](../tests/tst_cuts.cpp) check the arithmetic of cuts on
+  hand-written packet lists.
+- [Export tests](../tests/tst_export.cpp) cut generated clips whose frames
+  spell their own number. They check that every kept frame is there once, and
+  that every frame without an amber mark is identical to the source.
 - [Proxy tests](../tests/tst_proxies.cpp) cover building, reuse, cleanup and
   the size limit of preview copies, in a temporary cache.
 
@@ -33,8 +38,8 @@ log shown, dropped and late frames each time playback pauses.
 
 The `media_core` target depends only on Qt Core and Gui. [Media](../src/core/media.cpp)
 reads streams, frame rates, tags, thumbnails, audio waveforms and histograms.
-[Composition](../src/core/composition.cpp) assigns project IDs and builds
-FFmpeg arguments. [Core tests](../tests/tst_composition.cpp) check stream
+[Composition](../src/core/composition.cpp) assigns project IDs and export
+defaults. [Core tests](../tests/tst_composition.cpp) check stream
 and metadata mapping without QML.
 
 Document submits a batch to Qt Concurrent. A watcher publishes the result
@@ -49,7 +54,41 @@ keeps decoded images outside history snapshots and updates rows when the
 editor restores a snapshot. The playhead uses seconds. Video stepping
 uses the active stream's average rate, so frame numbers are estimates
 for variable-rate video. The preview coalesces seeks during scrubbing.
-Export uses the full inputs.
+
+## Cuts
+
+`state.cuts` in Editor is a sorted list of `{from, to}` in seconds of the
+source. `from` is cut and `to` is kept. The playhead, stills and stepping
+always use source time. Only the player and the export use edited time, and
+[Cuts](../src/core/cuts.cpp) converts between the two.
+
+- [Packets](../src/core/packets.cpp) lists the packets of a file with one
+  `ffprobe` run, started by the first cut. A *clean point* is a place where
+  the packets before it are exactly the frames shown before it. Copying starts
+  at a keyframe on a clean point and stops at any clean point. For H.264, only
+  IDR frames count as keyframes, because others may need earlier frames.
+- [exportPlan()](../src/core/exportplan.cpp) picks a method for each track and
+  returns the FFmpeg runs. `encodedRanges()` uses the same choice for the
+  amber marks, so the timeline cannot disagree with the export.
+
+  | Method | Used for | How |
+  |---|---|---|
+  | Whole | No cuts | Copies or encodes as chosen |
+  | Smart | H.264, VP9, AV1 | Copies and encodes pieces, then joins them with the concat demuxer |
+  | Splice | Sound, subtitles, video that stands alone | Copies in one run that drops and shifts packets |
+  | Filter | Everything else | Encodes through `select` |
+
+- Encoded H.264 pieces use the profile, reference count and reordering of the
+  source. Without that, some decoders drop frames at a join. FFmpeg's own
+  decoder does not, so comparing its output cannot reveal the problem. The
+  export tests compare the stream headers instead.
+- All runs use `-copyts` and add the start time of the file. FFmpeg would
+  otherwise count from the first stream in use, which differs between runs.
+- HEVC is not joined from pieces: frames came out in the wrong order in every
+  attempt.
+- Preview and VideoStream rely on `-ss` to find a keyframe. FFmpeg does not
+  do that reliably for MPEG-TS and MPEG-PS, so they can show a later frame. The
+  export starts early and selects frames by time.
 
 ## Playback
 
@@ -66,6 +105,12 @@ for as long as playback lasts.
 - [AudioPlayer](../src/core/audioplayer.cpp) fills a lock-free ring that the
   sound device's callback reads. Volume is applied in the callback. Keep that
   function free of locks and allocation.
+- With cuts, both get one FFmpeg input per kept range, joined by the `concat`
+  filter. A video process takes at most four ranges. The next process opens a
+  second before it is needed.
+- [FrameCache](../src/core/framecache.cpp) serves single steps. It decodes 12
+  frames ahead in the direction of travel at up to 960 pixels. The exact still
+  follows when stepping stops.
 - Sound is the clock. The window calls `Timeline.advance()` on every refresh,
   which shows the newest frame that is due and skips older ones. Without
   sound, the clock waits for a slow decoder instead.
@@ -78,7 +123,7 @@ for as long as playback lasts.
   720p. Below 1.5 times real time, it builds a smaller copy with a keyframe
   every 10 frames. Edits use source pixels, so the copy is scaled up to the
   source size before the filters. Only Player and Preview read proxies.
-  `Media::arguments()` never does.
+  The export never does.
 
 ## How edits reach the screen and disk
 
@@ -112,9 +157,10 @@ outside the undo history.
   nothing during playback, when the player supplies the picture, and supplies
   the exact frame after a pause. Original uses the source image in memory. The preview is uncompressed,
   so lossy formats can look different after encoding.
-- Document builds one argument list for command display and export. It
-  explicitly maps selected streams and tags, then runs FFmpeg and, for
-  supported still-image tags, Exiv2 with QProcess. A temporary directory
+- Document turns one export plan into the shown command and into the steps of
+  the export. The plan explicitly maps selected streams and tags. The steps are
+  runs of FFmpeg and, for supported still-image tags, Exiv2, one after another
+  with QProcess. A temporary directory
   beside the destination allows seekable output and an atomic rename.
 
 ## Extending the editor

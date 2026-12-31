@@ -1,3 +1,4 @@
+#include "exportplan.h"
 #include "media.h"
 
 #include <QtTest>
@@ -33,7 +34,7 @@ private slots:
         }
         project["streams"] = tracks;
         const QList<QUrl> inputs{QUrl::fromLocalFile("/a file"), QUrl::fromLocalFile("/b")};
-        const auto args = Media::arguments(inputs, "vflip", project);
+        const auto args = Media::exportPlan(inputs, "vflip", project).arguments;
         QCOMPARE(args.count("-i"), 2);
         QCOMPARE(args.count("-map"), 2);
         QVERIFY(args.contains("0:0"));
@@ -43,7 +44,7 @@ private slots:
         QCOMPARE(args.count("-metadata:s:1"), 1);
         QVERIFY(args.contains("title=second"));
         QVERIFY(!args.contains("title=first"));
-        QVERIFY(Media::arguments({inputs.first()}, "", project).isEmpty());
+        QVERIFY(Media::exportPlan({inputs.first()}, "", project).arguments.isEmpty());
     }
 
     void stillFollowsSelectedDuration()
@@ -58,13 +59,13 @@ private slots:
         tracks[1] = audio;
         project["streams"] = tracks;
         const QList<QUrl> paths{QUrl::fromLocalFile("/still.png"), QUrl::fromLocalFile("/song.wav")};
-        const auto mixed = Media::arguments(paths, "", project);
+        const auto mixed = Media::exportPlan(paths, "", project).arguments;
         QVERIFY(mixed.contains("-stream_loop"));
         QCOMPARE(mixed.value(mixed.indexOf("-t") + 1).toDouble(), 3.);
         audio["included"] = false;
         tracks[1] = audio;
         project["streams"] = tracks;
-        QVERIFY(!Media::arguments(paths, "", project).contains("-stream_loop"));
+        QVERIFY(!Media::exportPlan(paths, "", project).arguments.contains("-stream_loop"));
     }
 };
 

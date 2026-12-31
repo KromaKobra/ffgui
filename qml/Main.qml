@@ -76,7 +76,7 @@ ApplicationWindow {
     MessageDialog {
         id: helpDialog
         title: "Using ffgui"
-        text: "Open files to stack tracks. Click or drag the timeline to scrub. Click a track to show it in the Inspector. Picture tracks also appear in the viewport.\n\nFor a picture track, the Inspector can resize, rotate, flip, straighten or crop. Apply to keep these changes or press Escape to discard them. Adjustments stay editable until export. Switch between Original and Edited to compare.\n\nThe Export tab sets the container, streams, metadata and file name. Saving always uses applied edits.\n\nScroll to zoom, middle-drag to pan and double-click to fit. Drag a number to scrub or click to type."
+        text: "Open files to stack tracks. Click or drag the timeline to scrub. Click a track to show it in the Inspector. Picture tracks also appear in the viewport.\n\nTo cut a section, press I on its first frame, O on its last and then Delete. Press [ or ] to cut everything before or after the current frame. Shift+Delete restores a cut. Zoom with + and -. Amber marks show what will be encoded again. Everything else is copied without loss.\n\nFor a picture track, the Inspector can resize, rotate, flip, straighten or crop. Apply to keep these changes or press Escape to discard them. Adjustments stay editable until export. Switch between Original and Edited to compare.\n\nThe Export tab sets the container, streams, metadata and file name. Saving always uses applied edits.\n\nScroll to zoom, middle-drag to pan and double-click to fit. Drag a number to scrub or click to type."
     }
 
     menuBar: TitleBar {
@@ -94,6 +94,12 @@ ApplicationWindow {
             title: "Edit"
             Action { text: "Undo"; shortcut: StandardKey.Undo; enabled: doc.canUndo; onTriggered: doc.restore(doc.cursor-1) }
             Action { text: "Redo"; shortcut: StandardKey.Redo; enabled: doc.canRedo; onTriggered: doc.restore(doc.cursor+1) }
+            MenuSeparator {}
+            Action { text: "Cut marked section"; enabled: timelinePanel.cuttable && doc.timeline.marked; onTriggered: timelinePanel.cutMarked() }
+            Action { text: "Cut everything before this frame"; enabled: timelinePanel.cuttable && doc.timeline.frameStart > 0; onTriggered: timelinePanel.cutBefore() }
+            Action { text: "Cut everything after this frame"; enabled: timelinePanel.cuttable && doc.timeline.frameEnd < doc.timeline.duration; onTriggered: timelinePanel.cutAfter() }
+            Action { text: "Restore cut section"; enabled: timelinePanel.cuttable && doc.timeline.cutAtPlayhead >= 0; onTriggered: timelinePanel.restoreCut() }
+            MenuSeparator {}
             Action { text: "Reset edits"; enabled: doc.hasMedia && !doc.cropping; onTriggered: doc.resetAll() }
             Action { text: "Copy FFmpeg command"; enabled: doc.canExport; onTriggered: Clipboard.copy(doc.exportCommand) }
         }
@@ -152,12 +158,18 @@ ApplicationWindow {
             panelId: "timeline"; title: "Timeline"; area: Dock.Bottom
             minimumWidth: 300; minimumHeight: 112
             TimelinePanel {
+                id: timelinePanel
                 anchors.fill: parent
                 timeline: doc.timeline
                 // A pending draft or crop belongs to the current picture: finish it first.
                 canSelect: !doc.cropping && !doc.pending && !doc.loading
                 canOpen: !doc.busy && !doc.loading
+                canCut: !doc.cropping && !doc.loading
                 onAddMedia: window.openMedia(false)
+                onCutRequested: (from, to) => doc.cut(from, to)
+                onRestoreRequested: cut => doc.restoreCut(cut)
+                onCutsDragged: cuts => doc.update({cuts})
+                onDragFinished: accepted => doc.commit("Move cut", accepted)
                 onTrackSelected: dock.openPanel("inspector")
             }
         }

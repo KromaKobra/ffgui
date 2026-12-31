@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cuts.h"
 #include "decoder.h"
 #include "ringbuffer.h"
 
@@ -27,7 +28,8 @@ public:
     AudioPlayer(Output output, QObject *parent = nullptr);
     ~AudioPlayer() override;
 
-    void open(const QString &path, int stream, double seconds);
+    // Starts at a time counted over the kept ranges, or over all of the sound if there are none.
+    void open(const QString &path, int stream, double seconds, const Ranges &kept = {});
     void play();
     void pause();
     void close();

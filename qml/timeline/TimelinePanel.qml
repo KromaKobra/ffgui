@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Layouts
 import FFgui.Core
 import Quilt.Controls
 
@@ -9,100 +8,82 @@ Item {
     required property Timeline timeline
     required property bool canSelect
     required property bool canOpen
+    required property bool canCut
     signal addMedia()
     // The user picked a different track to inspect.
     signal trackSelected()
+    signal cutRequested(real from, real to)
+    signal restoreRequested(int cut)
+    // An edge of a cut moves until the drag ends.
+    signal cutsDragged(var cuts)
+    signal dragFinished(bool accepted)
     readonly property real gutter: Math.min(154, Math.max(100, width * 0.22))
     readonly property real rail: Math.max(1, width - gutter - 12)
     readonly property bool timed: timeline.duration > 0
-    readonly property real fraction: timed ? timeline.position / timeline.duration : 0
-    readonly property int intervals: rail >= 1120 ? 10 : rail >= 550 ? 5 : rail >= 405 ? 4 : rail >= 195 ? 2 : 1
+    readonly property bool cuttable: timed && canCut
     readonly property int trackHeight: Math.max(24, Math.min(39,
         Math.floor((tracks.height + tracks.spacing) / Math.max(1, tracks.count)) - tracks.spacing))
     readonly property bool compact: trackHeight < 36
-    readonly property bool showVolume: timed && timeline.audible && width > 390
-    // Toolbar width the volume control takes from the time and frame labels.
-    readonly property real volumeSpace: showVolume ? 110 : 0
-
-    function scrub(x: real) {
-        timeline.seek((x - gutter) / rail * timeline.duration)
+    readonly property TimeAxis axis: TimeAxis {
+        duration: panel.timeline.duration
+        width: panel.rail
+        frame: panel.timeline.rate ? 1 / panel.timeline.rate : 0.01
     }
+
+    function scrub(x: real) { timeline.seek(axis.toTime(x - gutter)) }
+    function zoom(factor: real) {
+        axis.reveal(timeline.position)
+        axis.zoomAt(axis.toX(timeline.position), factor)
+    }
+    function cutMarked() {
+        if (cuttable && timeline.marked) cutRequested(timeline.markFrom, timeline.markTo)
+    }
+    function cutBefore() { if (cuttable) cutRequested(0, timeline.frameStart) }
+    function cutAfter() { if (cuttable) cutRequested(timeline.frameEnd, timeline.duration) }
+    function restoreCut() { if (cuttable && timeline.cutAtPlayhead >= 0) restoreRequested(timeline.cutAtPlayhead) }
+
     Keys.onLeftPressed: timeline.step(-1)
     Keys.onRightPressed: timeline.step(1)
     Keys.onSpacePressed: timeline.togglePlayback()
+    Keys.onDeletePressed: event => event.modifiers & Qt.ShiftModifier ? restoreCut() : cutMarked()
+    Keys.onEscapePressed: event => { event.accepted = timeline.marked; timeline.clearMark() }
+    Keys.onPressed: event => {
+        const actions = {
+            [Qt.Key_I]: () => { if (cuttable) timeline.markStart() },
+            [Qt.Key_O]: () => { if (cuttable) timeline.markEnd() },
+            [Qt.Key_BracketLeft]: cutBefore,
+            [Qt.Key_BracketRight]: cutAfter,
+            [Qt.Key_Plus]: () => zoom(2),
+            [Qt.Key_Equal]: () => zoom(2),
+            [Qt.Key_Minus]: () => zoom(1 / 2)
+        }
+        const action = event.modifiers & (Qt.ControlModifier | Qt.AltModifier) ? null : actions[event.key]
+        if (!action || !timed) return
+        action()
+        event.accepted = true
+    }
+    Connections {
+        target: panel.timeline
+        function onPositionChanged() { panel.axis.reveal(panel.timeline.position) }
+    }
 
-    RowLayout {
+    TimelineToolbar {
         id: toolbar
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 7 }
         height: 24
-        spacing: 4
-        IconButton {
-            tip: panel.timeline.rate ? "Previous frame" : "Back 10 ms"
-            iconPath: "M2 2 V10 M10 2 L4 6 L10 10 Z"
-            enabled: panel.timed
-            onClicked: panel.timeline.step(-1)
-        }
-        IconButton {
-            objectName: "playPause"
-            tip: panel.timeline.playing ? "Pause" : "Play"
-            iconPath: panel.timeline.playing ? "M4 2 V10 M8 2 V10" : "M3 1.5 L10 6 L3 10.5 Z"
-            enabled: panel.timed
-            onClicked: { panel.forceActiveFocus(); panel.timeline.togglePlayback() }
-        }
-        IconButton {
-            objectName: "nextFrame"
-            tip: panel.timeline.rate ? "Next frame" : "Forward 10 ms"
-            iconPath: "M10 2 V10 M2 2 L8 6 L2 10 Z"
-            enabled: panel.timed
-            onClicked: panel.timeline.step(1)
-        }
-        Label {
-            Layout.leftMargin: 8
-            font.family: "monospace"
-            font.pixelSize: 11
-            text: panel.timed ? panel.timeline.timecode(panel.timeline.position) : tracks.count ? "Still" : ""
-        }
-        Label {
-            visible: panel.timed && panel.width > 370 + panel.volumeSpace
-            dim: true
-            font.family: "monospace"
-            font.pixelSize: 11
-            text: "/ " + panel.timeline.timecode(panel.timeline.duration)
-        }
-        Label {
-            Layout.leftMargin: 10
-            visible: panel.timeline.rate > 0 && panel.width > 540 + panel.volumeSpace
-            dim: true
-            font.pixelSize: 11
-            text: "Frame " + (panel.timeline.frame + 1) + " / " + panel.timeline.frameCount
-                  + "    " + Number(panel.timeline.rate.toFixed(3)) + " fps"
-        }
-        Item { Layout.fillWidth: true }
-        Icon {
-            visible: panel.showVolume
-            path: panel.timeline.volume ? "M1.5 4.5 H3.5 L6.5 2 V10 L3.5 7.5 H1.5 Z M8.5 4 A2.8 2.8 0 0 1 8.5 8"
-                                        : "M1.5 4.5 H3.5 L6.5 2 V10 L3.5 7.5 H1.5 Z M8.5 4.5 L11 7.5 M11 4.5 L8.5 7.5"
-        }
-        Slider {
-            objectName: "playbackVolume"
-            Layout.preferredWidth: 80
-            Layout.rightMargin: 8
-            visible: panel.showVolume
-            from: 0; to: 100; stepSize: 1
-            value: panel.timeline.volume
-            message: "Playback volume " + panel.timeline.volume + "%. Exports are not affected."
-            Accessible.name: "Playback volume"
-            onEdited: v => panel.timeline.volume = v
-            // Give the transport keys back to the timeline after a drag.
-            onPressedChanged: if (!pressed) panel.forceActiveFocus()
-        }
-        Button {
-            objectName: "addMedia"
-            text: "Add media"
-            iconName: "plus"
-            enabled: panel.canOpen
-            onClicked: panel.addMedia()
-        }
+        timeline: panel.timeline
+        canOpen: panel.canOpen
+        canCut: panel.cuttable
+        canZoomIn: panel.timed && panel.axis.zoom < panel.axis.closest
+        canZoomOut: panel.axis.zoom > 1
+        onPlayToggled: { panel.forceActiveFocus(); panel.timeline.togglePlayback() }
+        onCutMarked: { panel.forceActiveFocus(); panel.cutMarked() }
+        onCutBefore: { panel.forceActiveFocus(); panel.cutBefore() }
+        onCutAfter: { panel.forceActiveFocus(); panel.cutAfter() }
+        onRestored: { panel.forceActiveFocus(); panel.restoreCut() }
+        onZoomed: factor => { panel.forceActiveFocus(); panel.zoom(factor) }
+        onReleased: panel.forceActiveFocus()
+        onAddMedia: panel.addMedia()
     }
 
     Rectangle {
@@ -122,20 +103,29 @@ Item {
             dim: true
             font.pixelSize: 11
         }
-        Repeater {
-            model: panel.timed ? panel.intervals + 1 : 0
-            delegate: Item {
-                id: tick
-                required property int index
-                x: panel.gutter + panel.rail * index / panel.intervals
-                height: ruler.height
-                Rectangle { anchors.bottom: parent.bottom; height: 6; width: 1; color: Theme.palette.textSecondary }
-                Label {
-                    x: tick.index === panel.intervals ? -width : 4
-                    y: 2
-                    dim: true
-                    font.pixelSize: 10
-                    text: panel.timeline.timecode(panel.timeline.duration * tick.index / panel.intervals)
+        Item {
+            x: panel.gutter
+            width: panel.rail
+            height: parent.height
+            clip: true
+            Repeater {
+                id: ticks
+                readonly property int first: Math.ceil(panel.axis.start / panel.axis.tick - 1e-6)
+                model: panel.timed ? Math.floor((panel.axis.start + panel.axis.span) / panel.axis.tick + 1e-6) - first + 1 : 0
+                delegate: Item {
+                    id: tick
+                    required property int index
+                    readonly property real time: (ticks.first + index) * panel.axis.tick
+                    x: panel.axis.toX(time)
+                    height: ruler.height
+                    Rectangle { anchors.bottom: parent.bottom; height: 6; width: 1; color: Theme.palette.textSecondary }
+                    Label {
+                        x: 4
+                        y: 2
+                        dim: true
+                        font.pixelSize: 10
+                        text: panel.timeline.timecode(tick.time)
+                    }
                 }
             }
         }
@@ -152,7 +142,7 @@ Item {
     ListView {
         id: tracks
         objectName: "timelineTracks"
-        anchors { top: ruler.bottom; left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 4 }
+        anchors { top: ruler.bottom; left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: panel.axis.zoom > 1 ? 12 : 4 }
         clip: true
         spacing: 3
         model: panel.timeline
@@ -171,6 +161,7 @@ Item {
             required property real frameTotal
             required property real clipDuration
             required property var picture
+            required property var encoded
             readonly property bool audio: streamType === "audio"
             readonly property bool selected: panel.timeline.selected === trackId
             readonly property color ink: audio ? "#72ddca" : streamType === "video" ? "#85b6ff" : "#d8affa"
@@ -205,8 +196,13 @@ Item {
                 height: row.height
                 color: "#13161a"
                 radius: 4
+                clip: true
                 Rectangle {
-                    width: panel.rail * (panel.timed && row.clipDuration > 0 ? row.clipDuration / panel.timeline.duration : 1)
+                    id: strip
+                    // Keeps the thumbnail and codec in view when the clip starts further left.
+                    readonly property real hidden: Math.max(0, -x)
+                    x: panel.timed ? panel.axis.toX(0) : 0
+                    width: panel.timed ? panel.axis.scale * (row.clipDuration || panel.timeline.duration) : panel.rail
                     height: parent.height
                     radius: 4
                     clip: true
@@ -214,7 +210,7 @@ Item {
                     border.width: row.selected ? 1 : 0
                     border.color: row.ink
                     FrameView {
-                        x: 4; y: 3
+                        x: row.audio ? 4 : 4 + strip.hidden; y: 3
                         width: row.audio ? Math.max(0, parent.width - (row.included ? 8 : 78)) : 52
                         height: parent.height - 6
                         frame: row.picture
@@ -222,7 +218,7 @@ Item {
                         target: Qt.rect(0, 0, width, height)
                     }
                     Label {
-                        x: 64
+                        x: 64 + strip.hidden
                         visible: !row.audio
                         anchors.verticalCenter: parent.verticalCenter
                         font.pixelSize: 11
@@ -232,6 +228,23 @@ Item {
                         anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
                         visible: !row.included && parent.width > 200
                         text: "Excluded"
+                    }
+                    Repeater {
+                        model: row.included ? row.encoded : []
+                        delegate: Rectangle {
+                            id: mark
+                            required property var modelData
+                            objectName: "encodedPart"
+                            x: panel.axis.scale * modelData.from
+                            width: Math.max(2, panel.axis.scale * (modelData.to - modelData.from))
+                            height: strip.height
+                            color: "#2ef0b429"
+                            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 3; color: "#f0b429" }
+                            HoverHandler { id: hover }
+                            ToolTip.visible: hover.hovered
+                            ToolTip.delay: 600
+                            ToolTip.text: "Re-encoded on export"
+                        }
                     }
                 }
             }
@@ -253,10 +266,44 @@ Item {
             }
         }
     }
+    CutLayer {
+        x: panel.gutter
+        y: ruler.y
+        width: panel.rail
+        height: tracks.y + tracks.height - y
+        rulerHeight: ruler.height
+        visible: panel.timed
+        timeline: panel.timeline
+        axis: panel.axis
+        canCut: panel.cuttable
+        wheelPans: panel.axis.zoom > 1 && tracks.contentHeight <= tracks.height
+        onDragged: (cuts, shown) => {
+            panel.forceActiveFocus()
+            panel.cutsDragged(cuts)
+            panel.timeline.seek(shown)
+        }
+        onDropped: accepted => panel.dragFinished(accepted)
+    }
+    ScrollBar {
+        id: scroll
+        objectName: "timelineScroll"
+        x: panel.gutter
+        width: panel.rail
+        anchors.bottom: parent.bottom
+        orientation: Qt.Horizontal
+        policy: panel.axis.zoom > 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        size: 1 / panel.axis.zoom
+        onPositionChanged: if (pressed) panel.axis.scrollTo(position * panel.timeline.duration)
+        Binding on position {
+            when: !scroll.pressed && panel.timed
+            value: panel.axis.start / panel.timeline.duration
+        }
+    }
     Rectangle {
         objectName: "playhead"
-        visible: panel.timed
-        x: Math.round(panel.gutter + panel.rail * panel.fraction)
+        readonly property real place: panel.axis.toX(panel.timeline.position)
+        visible: panel.timed && place >= -0.5 && place <= panel.rail + 0.5
+        x: Math.round(panel.gutter + place)
         y: ruler.y + 13
         width: 1
         height: Math.max(0, panel.height - y - 4)

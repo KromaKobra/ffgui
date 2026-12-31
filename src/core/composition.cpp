@@ -8,11 +8,10 @@ static QString defaultCodec(const QVariantMap &stream, const QVariantMap &output
     if (type == "video") {
         const auto codec = output.value("imageCodec").toString();
         if (!codec.isEmpty()) return codec;
-        if (output.value("muxer") == "matroska" && stream.value("image").toBool())
-            return "ffv1";
-        return "auto";
+        if (stream.value("image").toBool())
+            return output.value("muxer") == "matroska" ? "ffv1" : "auto";
     }
-    if (type == "audio" && output.value("muxer") == "matroska")
+    if ((type == "video" || type == "audio") && output.value("muxer") == "matroska")
         return "copy";
     if (output.value("container") == stream.value("container"))
         return "copy";
@@ -69,67 +68,4 @@ QVariantMap Media::append(QVariantMap settings, const Source &source, int input)
                       || settings.value("muxer") == "gif" || settings.value("muxer") == "apng"))
         settings.insert(changeFormat(settings, "matroska"));
     return settings;
-}
-
-QStringList Media::arguments(const QList<QUrl> &inputs, const QString &filters, const QVariantMap &settings)
-{
-    QStringList args{"-nostdin", "-v", "error", "-n"};
-    double length = 0;
-    QSet<int> stills;
-    int count = 0;
-    for (const auto &item : settings.value("streams").toList()) {
-        const auto stream = item.toMap();
-        const int input = stream.value("input").toInt();
-        count = qMax(count, input + 1);
-        if (!stream.value("included").toBool()) continue;
-        if (stream.value("image").toBool() && stream.value("type") == "video"
-            && stream.value("standalone").toBool())
-            stills.insert(input);
-        length = qMax(length, stream.value("seconds").toDouble());
-    }
-    if (count > inputs.size()) return {};
-    for (int i = 0; i < count; ++i) {
-        args << "-protocol_whitelist" << "file,pipe";
-        if (stills.contains(i) && length > 0 && !settings.value("fixedImage").toBool())
-            args << "-stream_loop" << "-1" << "-t" << QString::number(length, 'f', 6);
-        args << "-i" << inputs[i].toLocalFile();
-    }
-    // Output stream numbers change whenever an earlier input stream is excluded.
-    QMap<int, int> mapped;
-    for (const auto &item : settings.value("streams").toList()) {
-        const auto stream = item.toMap();
-        if (!stream.value("included").toBool())
-            continue;
-        const int index = stream.value("index").toInt();
-        const auto output = QString::number(mapped.size());
-        mapped.insert(index, mapped.size());
-        args << "-map" << QString("%1:%2").arg(stream.value("input").toInt()).arg(stream.value("local").toInt());
-        const auto codec = stream.value("codec").toString();
-        if (!codec.isEmpty() && codec != "auto")
-            args << "-c:" + output << codec;
-        if (!filters.isEmpty() && stream.value("type") == "video")
-            args << "-filter:" + output << filters;
-    }
-    if (mapped.isEmpty())
-        return {};
-
-    args << "-map_metadata" << "-1" << "-map_metadata:s" << "-1" << "-map_chapters" << "-1";
-    for (const auto &item : settings.value("metadata").toList()) {
-        const auto tag = item.toMap();
-        const int stream = tag.value("stream", -1).toInt();
-        if (stream >= 0 && !mapped.contains(stream))
-            continue;
-        const auto key = tag.value("key").toString().trimmed();
-        if (key.isEmpty() || key.contains('='))
-            continue;
-        args << (stream < 0 ? "-metadata" : "-metadata:s:" + QString::number(mapped.value(stream)))
-             << key + "=" + tag.value("value").toString();
-    }
-    const auto muxer = settings.value("muxer").toString();
-    if (muxer == "image2")
-        args << "-frames:v" << "1" << "-update" << "1";
-    if (muxer == "mp4" || muxer == "mov")
-        args << "-movflags" << "use_metadata_tags";
-    args << "-f" << muxer;
-    return args;
 }

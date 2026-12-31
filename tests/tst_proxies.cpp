@@ -1,3 +1,4 @@
+#include "exportplan.h"
 #include "media.h"
 #include "preview.h"
 #include "timeline.h"
@@ -240,7 +241,7 @@ private slots:
         line.togglePlayback();
         QTRY_VERIFY_WITH_TIMEOUT(line.position() > 0.5, 5000);
         QCOMPARE(line.player()->stats().dropped, 0);
-        const auto args = Media::arguments({QUrl::fromLocalFile(m_clip)}, {}, settings);
+        const auto args = Media::exportPlan({QUrl::fromLocalFile(m_clip)}, {}, settings).arguments;
         QVERIFY(args.contains(m_clip));
         QVERIFY(!args.join(' ').contains(Proxies::directory()));
     }

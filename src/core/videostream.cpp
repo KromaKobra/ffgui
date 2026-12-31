@@ -4,15 +4,16 @@
 #include <QMutex>
 #include <QWaitCondition>
 
+#include <cmath>
 #include <deque>
 
-// Enough to ride out a slow frame. At 1080p eight of them take 66 MB.
-static constexpr size_t queueLimit = 8;
+// Every range has its own decoder, which opens ahead of time and makes the joins seamless.
+static constexpr int rangeLimit = 4;
 
 class VideoStream::Queue : public DecodeBuffer
 {
 public:
-    Queue(QSize size, qint64 first) : next(first), m_size(size) { clock.start(); }
+    Queue(QSize size, qint64 first, int limit) : next(first), m_size(size), m_limit(size_t(limit)) { clock.start(); }
 
     bool take(QIODevice &output) override
     {
@@ -20,7 +21,7 @@ public:
             if (m_frame.isNull()) {
                 {
                     QMutexLocker lock(&mutex);
-                    if (frames.size() >= queueLimit) return false;
+                    if (frames.size() >= m_limit) return false;
                 }
                 m_frame = QImage(m_size, QImage::Format_ARGB32);
                 m_filled = 0;
@@ -43,7 +44,7 @@ public:
     void waitForRoom() override
     {
         QMutexLocker lock(&mutex);
-        if (!stop && frames.size() >= queueLimit) room.wait(&mutex, 200);
+        if (!stop && frames.size() >= m_limit) room.wait(&mutex, 200);
     }
 
     void cancel() override
@@ -62,6 +63,7 @@ public:
 
 private:
     const QSize m_size;
+    const size_t m_limit;
     QImage m_frame;
     qint64 m_filled = 0;
 };
@@ -78,18 +80,40 @@ QStringList VideoStream::arguments(const Request &request)
         graph << request.filters;
     }
     graph << scale(request.output, "bilinear");
-    QStringList args{"-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe"};
+    const QStringList source{"-protocol_whitelist", "file,pipe", "-i", request.path};
     // Seek inside the preceding frame interval so rounding cannot skip the requested frame.
-    if (request.first > 0)
-        args << "-ss" << QString::number((request.first - 0.25) / request.rate, 'f', 6);
-    return args << "-i" << request.path << "-map" << "0:" + QString::number(request.stream)
-                << "-vf" << graph.join(',') << "-fps_mode" << "passthrough" << "-c:v" << "rawvideo"
+    const auto seek = [&](double seconds) {
+        const double early = seconds - 0.25 / request.rate;
+        return early > 0 ? QStringList{"-ss", QString::number(early, 'f', 6)} : QStringList{};
+    };
+    QStringList args{"-nostdin", "-v", "error"};
+    if (request.kept.isEmpty()) {
+        args << seek(request.first / request.rate) << source << "-map" << "0:" + QString::number(request.stream)
+             << "-vf" << graph.join(',');
+    } else {
+        const auto ranges = Cuts::after(request.kept, request.first / request.rate);
+        const int count = qMin<int>(rangeLimit, ranges.size());
+        QString chains, joined;
+        for (int i = 0; i < count; ++i) {
+            args << seek(ranges[i].from);
+            if (!std::isinf(ranges[i].to)) args << "-t" << QString::number(ranges[i].length(), 'f', 6);
+            args << source;
+            chains += QString("[%1:%2]setpts=PTS-STARTPTS[r%1];").arg(i).arg(request.stream);
+            joined += QString("[r%1]").arg(i);
+        }
+        if (count > 1) joined += QString("concat=n=%1:v=1:a=0,").arg(count);
+        args << "-filter_complex" << chains + joined + graph.join(',') + "[out]" << "-map" << "[out]";
+    }
+    return args << "-fps_mode" << "passthrough" << "-c:v" << "rawvideo"
                 << "-pix_fmt" << "bgra" << "-f" << "rawvideo" << "pipe:1";
 }
 
-VideoStream::VideoStream(const Request &request, DecoderThreads &threads)
-    : m_request(request), m_queue(std::make_shared<Queue>(request.output, request.first))
+VideoStream::VideoStream(const Request &request, DecoderThreads &threads, int limit)
+    : m_request(request), m_queue(std::make_shared<Queue>(request.output, request.first, limit))
 {
+    const auto ranges = Cuts::after(request.kept, request.first / request.rate);
+    if (ranges.size() > rangeLimit)
+        m_end = request.first + qRound64(Cuts::length(ranges.first(rangeLimit)) * request.rate);
     threads.start(arguments(request), m_queue);
 }
 

@@ -35,7 +35,8 @@ Document {
     readonly property bool validOutput: !!state.muxer && !!state.name.trim()
                                       && state.streams.some(s => s.included)
                                       && state.metadata.every(tag => tag.key.trim() && !tag.key.includes("="))
-    readonly property string exportCommand: validOutput ? command(filters, target, state) : ""
+    // What can be copied is only known once the packets of a cut file are listed.
+    readonly property string exportCommand: validOutput && !timeline.indexing ? command(filters, target, state) : ""
     readonly property url target: suggestedPath(state.name, state.format)
 
     // Only committed geometry goes into the export. Crop is an overlay on the
@@ -51,11 +52,16 @@ Document {
     onDraftBaseChanged: endDraft()
     onPreviewFiltersChanged: Qt.callLater(refreshPreview)
     onShowOriginalChanged: Qt.callLater(refreshPreview)
-    onStateChanged: timeline.sync(state.streams)
+    onStateChanged: timeline.sync(state.streams, state.cuts, Filters.graph(state, null) !== "")
     readonly property Connections playhead: Connections {
         target: editor.timeline
         // The player supplies the picture during playback. Pausing asks for the exact still.
-        function onPositionChanged() { if (!editor.timeline.streaming()) Qt.callLater(editor.refreshPreview) }
+        // Steps show a quick picture first, and the exact still once the steps end.
+        function onPositionChanged() {
+            if (editor.timeline.streaming()) return
+            if (editor.timeline.player.holding) editor.stepped.restart()
+            else Qt.callLater(editor.refreshPreview)
+        }
         function onPlayingChanged() { Qt.callLater(editor.refreshPreview) }
         function onVisualChanged() { Qt.callLater(editor.refreshPreview) }
         function onAudioError() { editor.status = "No sound: the audio output could not be opened" }
@@ -66,10 +72,14 @@ Document {
         function onFrameChanged() { editor.settle(false) }
         function onRenderingChanged() { editor.settle(!editor.preview.rendering) }
     }
+    readonly property Timer stepped: Timer { interval: 150; onTriggered: editor.refreshPreview() }
     function settle(finished) {
-        if ((finished || preview.hasFrame) && !timeline.streaming()) timeline.player.clearFrame()
+        // A still for an earlier step is out of date.
+        if (stepped.running || timeline.streaming()) return
+        if (finished || (preview.hasFrame && !timeline.player.holding)) timeline.player.clearFrame()
     }
     function refreshPreview() {
+        stepped.stop()
         const edited = Qt.size(trial ? trial.w : resultW, trial ? trial.h : resultH)
         timeline.player.setView(showOriginal ? "" : previewFilters, showOriginal ? pixels : edited)
         if (timeline.streaming() && preview.shows(timeline.visualSource, timeline.visualStream)) return
@@ -84,7 +94,7 @@ Document {
     signal requestSave()
 
     function initialState() {
-        return {name: "", format: "", steps: [], metadata: [], streams: [],
+        return {name: "", format: "", steps: [], metadata: [], streams: [], cuts: [],
                 brightness: 0, contrast: 1, gamma: 1, saturation: 1, hue: 0, grayscale: false}
     }
     function setContainer(id) {
@@ -100,18 +110,32 @@ Document {
         change("Stream " + streams[index].index, {streams})
     }
     // Encoders offered for one stream of the current container.
-    function encoderChoices(type) {
+    function encoderChoices(type, image) {
         if (type === "video" && state.fixedImage)
             return ["auto"].concat(Array.from(state.imageEncoders ?? []))
         const choices = Array.from(encoders(type))
         if (choices.length) choices.unshift("auto")
-        if (type !== "video") choices.unshift("copy")
+        if (!image) choices.unshift("copy")
         return choices
     }
     function editTag(index, patch) {
         const metadata = state.metadata.slice()
         metadata[index] = Object.assign({}, metadata[index], patch)
         update({metadata})
+    }
+    // Cuts apply to every track. The marked section has done its job afterwards.
+    function cut(from, to) {
+        if (to <= from) return
+        const cuts = timeline.cutsWith(from, to)
+        if (!cuts.length) {
+            status = "A cut has to leave at least one frame"
+            return
+        }
+        timeline.clearMark()
+        change("Cut " + timeline.timecode(from) + " – " + timeline.timecode(to), {cuts})
+    }
+    function restoreCut(index) {
+        change("Restore section", {cuts: timeline.cutsWithout(index)})
     }
     function load(file) { open(file) }
     function addFiles(files, replace = false) {

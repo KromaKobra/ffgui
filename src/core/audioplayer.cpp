@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <thread>
 
 static constexpr int scratchFrames = 2048;
@@ -66,7 +67,7 @@ AudioPlayer::~AudioPlayer()
     close();
 }
 
-void AudioPlayer::open(const QString &path, int stream, double seconds)
+void AudioPlayer::open(const QString &path, int stream, double seconds, const Ranges &kept)
 {
     close();
     m_rate = 48000;
@@ -97,9 +98,26 @@ void AudioPlayer::open(const QString &path, int stream, double seconds)
     m_gain = 0;
     m_latency = 0;
     m_samples = std::make_shared<Samples>(m_rate);
-    QStringList args{"-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe"};
-    if (seconds > 0) args << "-ss" << QString::number(seconds, 'f', 6);
-    args << "-i" << path << "-map" << "0:" + QString::number(stream) << "-ac" << "2"
+    QStringList args{"-nostdin", "-v", "error"};
+    const auto source = [&](double from) {
+        if (from > 0) args << "-ss" << QString::number(from, 'f', 6);
+        args << "-protocol_whitelist" << "file,pipe" << "-i" << path;
+    };
+    if (kept.isEmpty()) {
+        source(seconds);
+        args << "-map" << "0:" + QString::number(stream);
+    } else {
+        const auto ranges = Cuts::after(kept, seconds);
+        QString inputs;
+        for (int i = 0; i < ranges.size(); ++i) {
+            if (!std::isinf(ranges[i].to)) args << "-t" << QString::number(ranges[i].length(), 'f', 6);
+            source(ranges[i].from);
+            inputs += QString("[%1:%2]").arg(i).arg(stream);
+        }
+        args << "-filter_complex" << inputs + (ranges.size() > 1 ? QString("concat=n=%1:v=0:a=1[out]").arg(ranges.size()) : "anull[out]")
+             << "-map" << "[out]";
+    }
+    args << "-ac" << "2"
          << "-ar" << QString::number(m_rate) << "-c:a" << "pcm_f32le" << "-f" << "f32le" << "pipe:1";
     m_decoders.start(args, m_samples);
     // Devices take a while to wake up. Doing it now, in silence, lets play() start at once.

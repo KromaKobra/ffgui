@@ -1,7 +1,9 @@
 # FFgui
 
 A desktop editor built with C++, Qt Quick and Quilt. Stack images, video and
-audio on a timeline, apply edits and export selected streams with FFmpeg.
+audio on a timeline, cut sections out to the exact frame, apply edits and
+export selected streams with FFmpeg. Whatever does not change is copied without
+loss.
 
 ## Run locally
 

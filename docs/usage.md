@@ -44,6 +44,57 @@ their own duration. Stills span the timeline.
   track. File tags come from the first input. Each stream retains its own
   tags unless you remove them.
 
+## Cutting
+
+Cut out an intro or anything else that does not belong, exactly to the frame.
+Click the timeline first so that it receives the keys.
+
+| Key | Action |
+|---|---|
+| I, O | Mark the first and the last frame to cut |
+| Delete | Cut the marked section |
+| `[`, `]` | Cut everything before or after the current frame |
+| Shift+Delete | Restore the cut section under the playhead |
+| Esc | Clear the marks |
+| `+`, `-` | Zoom at the playhead |
+
+The timeline toolbar has buttons for all of these except Esc, and the cuts are in the Edit
+menu too. A narrow panel hides the buttons, but the keys still work.
+
+- Ctrl+wheel zooms at the pointer. While zoomed in, the wheel moves along
+  the timeline.
+- A cut applies to every track, so picture and sound stay together. It stays
+  on the timeline, dimmed. Drag its edges to adjust it. Undo works as usual.
+- Playback skips cuts and the export closes the gaps. The original file never
+  changes.
+- Hold Left or Right to look for a frame. The picture is slightly smaller
+  while you step and sharpens when you stop.
+
+### What stays lossless
+
+Frames depend on each other, so the few between a cut and the next keyframe
+usually have to be encoded again. The rest is copied bit for bit. **Amber**
+marks on a track show what will be encoded again, and the toolbar adds up the
+time. The marks appear once the file has been read, which takes a moment for
+a long video.
+
+| Source | Around a cut |
+|---|---|
+| H.264, VP9 and AV1 video | Only the amber frames are encoded again, in high quality |
+| ProRes, DNxHD, MJPEG and other video without dependent frames | Nothing is encoded again |
+| HEVC (H.265) and other video | The whole video is encoded again |
+| Most sound, such as AAC and Opus | Copied. A join can be up to about 0.01 seconds off, which never adds up |
+| FLAC, ALAC and PCM sound | Exact, without loss |
+
+Image changes and adjustments alter every frame, so they encode the whole
+video again. So does choosing an encoder other than **copy**.
+
+In MPEG files (`.ts`, `.m2ts`, `.mpg`, `.vob`) the viewport and playback can show a
+later frame than the playhead says, which makes it hard to place a cut. Export
+the file to Matroska without edits first, then cut the new file. For `.ts`
+that copies everything without loss. FFmpeg cannot copy every `.mpg` this way.
+If it fails, choose an encoder for the video instead of **copy**.
+
 ## Inspector
 
 The Inspector follows the track selected in the timeline. Every track has a
@@ -97,7 +148,11 @@ reopens it if it was closed.
    arrow keys and Enter to choose. The editor starts with the source format
    when available. Type the filename without its extension.
 2. Under **Streams**, toggle each input track and choose an encoder.
-   **auto** uses FFmpeg's default. **copy** preserves the encoded packets.
+   **auto** uses FFmpeg's default. **copy** preserves the encoded packets. It
+   is the default for video when the container is that of the source or
+   Matroska. If the video has cuts or edits, **copy** encodes what has to
+   change with the codec of the source. See
+   [What stays lossless](#what-stays-lossless).
    Keep at least one stream on. Use compatible streams and codecs for your
    destination. For example, to extract a PNG from a video, keep one video
    stream and turn off the other tracks.

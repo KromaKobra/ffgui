@@ -1,4 +1,5 @@
 #include "document.h"
+#include "media.h"
 #include "preview.h"
 
 #include <QImageReader>
@@ -487,6 +488,111 @@ private slots:
         QVERIFY(eval("!doc.pending").toBool());
         press("timelineTrack1", 0.05);
         QCOMPARE(line->selected(), 1);
+    }
+
+    // Cuts by keyboard, mouse and toolbar, through undo and out to a file.
+    void cutsOnTimeline()
+    {
+        if (!Media::encoders("video").contains("libx264")) QSKIP("Encoder unavailable");
+        QTemporaryDir dir;
+        const auto clip = dir.filePath("film.mp4");
+        QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=30", "-f", "lavfi", "-i",
+                 "sine=f=440:r=48000", "-t", "10", "-c:v", "libx264", "-g", "60", "-c:a", "aac", clip}), 0);
+        loadMedia(clip);
+        auto *line = doc->timeline();
+        const auto cuts = [&] { return Cuts::fromVariant(eval("doc.state.cuts").toVariant().toList()); };
+        const auto at = [&](double seconds) {
+            auto *ruler = visibleItem("timelineRuler");
+            return ruler->mapToScene({ruler->width() * seconds / line->duration(), 6}).toPoint();
+        };
+        QCOMPARE(line->duration(), 10.);
+        QCOMPARE(eval("doc.state.streams[0].codec").toString(), "copy");
+        QVERIFY(!visibleItem("cutSection")->isEnabled() && !visibleItem("restoreSection")->isEnabled());
+
+        // An intro: everything before the frame on screen.
+        click(at(2));
+        line->seek(2);
+        QTest::keyClick(window, Qt::Key_BracketLeft);
+        QCOMPARE(cuts(), (Ranges{{0, 2}}));
+        QVERIFY(visibleItem("cut0"));
+
+        // An interjection, from its first to its last frame.
+        line->seek(5);
+        QTest::keyClick(window, Qt::Key_I);
+        QVERIFY(visibleItem("markedSection"));
+        line->seek(6.98);
+        QTest::keyClick(window, Qt::Key_O);
+        press("cutSection");
+        QCOMPARE(cuts(), (Ranges{{0, 2}, {5, 7}}));
+        QVERIFY(!line->marked() && !visibleItem("markedSection"));
+        QCOMPARE(line->editedDuration(), 6.);
+        QTRY_VERIFY(!line->indexing());
+        // Copying resumes at the keyframes at 2 and 8 seconds, so only one second is encoded, plus
+        // at most two frames before the cut.
+        QVERIFY2(line->encodedDuration() >= 1 && line->encodedDuration() < 1.07, qPrintable(QString::number(line->encodedDuration())));
+        QTRY_VERIFY(visibleItem("encodedPart"));
+        const auto summary = visibleItem("cutSummary")->property("text").toString();
+        QVERIFY2(summary.contains("Result 00:06.000") && summary.contains("re-encodes 1."), qPrintable(summary));
+        capture("cuts");
+
+        // Undo and redo.
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(cuts(), (Ranges{{0, 2}}));
+        QCOMPARE(line->editedDuration(), 8.);
+        eval("doc.restore(doc.cursor + 1)");
+        QCOMPARE(cuts().size(), 2);
+
+        // Dragging an edge is one step in the history and shows the frame beside it.
+        const int before = eval("doc.history.length").toInt();
+        const auto from = at(7) + QPoint(0, 40), to = at(9) + QPoint(0, 40);
+        QTest::mousePress(window, Qt::LeftButton, {}, from);
+        for (int i = 1; i <= 10; ++i) QTest::mouseMove(window, from + (to - from) * i / 10, 10);
+        const auto dragged = cuts();
+        QCOMPARE(dragged.size(), 2);
+        QVERIFY2(qAbs(dragged[1].to - 9) < 0.05, qPrintable(QString::number(dragged[1].to)));
+        QCOMPARE(dragged[1].from, 5.);
+        QCOMPARE(line->position(), dragged[1].to);
+        QTest::mouseRelease(window, Qt::LeftButton, {}, to);
+        QCOMPARE(eval("doc.history.length").toInt(), before + 1);
+        // Clicking in a cut still moves the playhead, and the cut can be restored from there.
+        click(at(1) + QPoint(0, 40));
+        QVERIFY(qAbs(line->position() - 1) < 0.05);
+        QCOMPARE(line->cutAtPlayhead(), 0);
+        QTest::keyClick(window, Qt::Key_Delete, Qt::ShiftModifier);
+        QCOMPARE(cuts().size(), 1);
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+
+        // Zooming keeps the time under the pointer. A frame is then wide enough to hit.
+        auto *head = visibleItem("playhead");
+        line->seek(4);
+        const auto pointer = at(4);
+        for (int i = 0; i < 30; ++i) QTest::wheelEvent(window, pointer, {0, 120}, {}, Qt::ControlModifier);
+        QTest::qWait(50);
+        QVERIFY(qAbs(head->mapToScene({0, 0}).x() - pointer.x()) < 14);
+        click(pointer + QPoint(30, 0));
+        QVERIFY2(line->frame() > 120 && line->frame() < 124, qPrintable(QString::number(line->frame())));
+        QVERIFY(visibleItem("timelineScroll"));
+        capture("zoomed");
+        // The page turns when the playhead leaves it.
+        line->seek(8);
+        QTest::qWait(50);
+        QVERIFY(visibleItem("playhead"));
+        for (int i = 0; i < 12; ++i) QTest::keyClick(window, Qt::Key_Minus);
+        QVERIFY(!visibleItem("timelineScroll"));
+
+        eval("doc.change('Cuts', {cuts: [{from: 0, to: 2}, {from: 5, to: 7}]})");
+        const auto output = dir.filePath("short.mp4");
+        exportTo(output);
+        loadMedia(output);
+        QCOMPARE(line->frameCount(), 180);
+        QCOMPARE(eval("doc.state.cuts.length").toInt(), 0);
+        QVERIFY(!visibleItem("cut0"));
+
+        // Cutting everything is refused.
+        const int steps = eval("doc.history.length").toInt();
+        eval("doc.cut(0, doc.timeline.duration)");
+        QCOMPARE(eval("doc.history.length").toInt(), steps);
+        QVERIFY(eval("doc.status").toString().contains("at least one frame"));
     }
 
     void audioAndImage()

@@ -61,6 +61,11 @@ signals:
     void saved(const QString &path);
 
 private:
+    struct Step {
+        QString program;
+        QStringList arguments;
+    };
+    void runNextStep();
     Timeline m_timeline;
     bool m_loading = false;
     QList<QUrl> m_inputs;
@@ -70,5 +75,6 @@ private:
     std::unique_ptr<QTemporaryDir> m_staging;
     QString m_target;
     QString m_encoded;
-    QStringList m_tagArgs;
+    // What is left to do for the current export, in the staging folder.
+    QList<Step> m_steps;
 };

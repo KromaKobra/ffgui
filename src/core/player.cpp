@@ -6,6 +6,8 @@
 
 // Larger pictures cost more bandwidth than a preview gains.
 static constexpr int maxDisplay = 1920;
+// Stepping keeps many pictures, each only until the exact one is there.
+static constexpr int maxStep = 960;
 
 Player::Player(QObject *parent) : QObject(parent)
 {
@@ -13,6 +15,8 @@ Player::Player(QObject *parent) : QObject(parent)
     m_idle.setSingleShot(true);
     m_idle.setInterval(30000);
     connect(&m_idle, &QTimer::timeout, this, &Player::release);
+    m_poll.setInterval(8);
+    connect(&m_poll, &QTimer::timeout, this, &Player::showStep);
 }
 
 double Player::displayRate(double rate)
@@ -52,6 +56,8 @@ void Player::setPicture(const Picture &picture)
 void Player::clearFrame()
 {
     m_shown = -1;
+    m_holding = false;
+    m_poll.stop();
     if (m_frame.isNull()) return;
     m_frame = {};
     emit frameChanged();
@@ -65,6 +71,7 @@ VideoStream::Request Player::request(double seconds) const
     next.stream = proxy ? 0 : m_picture.stream;
     if (proxy) next.scaleTo = m_picture.pixels;
     next.filters = m_filters;
+    next.kept = m_picture.kept;
     const auto size = m_size.isEmpty() ? m_picture.pixels : m_size;
     next.output = size.scaled(m_display, Qt::KeepAspectRatio).boundedTo(size).expandedTo({1, 1});
     next.rate = displayRate(m_picture.rate);
@@ -81,8 +88,11 @@ bool Player::hasPicture(double seconds) const
 void Player::start(double position, const Picture &picture, const Sound &sound)
 {
     if (m_running) return;
-    const bool resume = m_open && position == m_position && picture == m_picture && sound == m_sound
+    // Mapping a position around cuts and back can change its last digits.
+    const bool resume = m_open && qAbs(position - m_position) < 1e-6 && picture == m_picture && sound == m_sound
         && (!m_video || m_video->request().matches(request(position)));
+    m_poll.stop();
+    m_holding = false;
     if (!resume) {
         release();
         m_picture = picture;
@@ -90,7 +100,7 @@ void Player::start(double position, const Picture &picture, const Sound &sound)
         m_position = position;
         if (hasPicture(position)) m_video = std::make_unique<VideoStream>(request(position), m_decoders);
         if (!sound.path.isEmpty() && (sound.seconds <= 0 || position < sound.seconds))
-            m_audio.open(sound.path, sound.stream, position);
+            m_audio.open(sound.path, sound.stream, position, sound.kept);
         m_open = true;
     }
     m_idle.stop();
@@ -116,11 +126,47 @@ void Player::pause()
 
 void Player::release()
 {
+    closeStreams();
+    m_cache.clear();
+    m_poll.stop();
+    m_holding = false;
+}
+
+void Player::closeStreams()
+{
     m_idle.stop();
     m_open = false;
     m_audio.close();
     m_video.reset();
     m_next.reset();
+}
+
+void Player::stepTo(qint64 number, int direction, qint64 count)
+{
+    if (m_running || m_picture.path.isEmpty() || m_picture.pixels.isEmpty() || m_picture.rate <= 0) return;
+    closeStreams();
+    m_step = number;
+    // Whatever was played or stepped to last is closer than an older still.
+    m_holding = hasFrame();
+    if (!showStep()) m_poll.start();
+    m_cache.prepare(number, direction, count, m_decoders);
+    m_idle.start();
+}
+
+bool Player::showStep()
+{
+    auto view = request(0);
+    view.rate = m_picture.rate;
+    view.kept.clear();
+    view.output = view.output.scaled(maxStep, maxStep, Qt::KeepAspectRatio).boundedTo(view.output).expandedTo({1, 1});
+    auto image = m_cache.find(view, m_step);
+    if (image.isNull()) return false;
+    m_poll.stop();
+    m_frame = std::move(image);
+    m_shown = m_step;
+    m_holding = true;
+    emit frameChanged();
+    return true;
 }
 
 void Player::setBuffering(bool buffering)
@@ -194,12 +240,18 @@ void Player::show(double now)
         }
     }
     if (m_next || !hasPicture(now)) return;
-    // An edit, a finished proxy or a decoder that fell behind gets a new stream. The old
-    // one stays on screen until the new one reaches the playhead.
+    // An edit, a finished proxy, a decoder that fell behind or one that has played its share
+    // of ranges gets a new stream. The old one stays on screen until the new one reaches the playhead.
     const auto wanted = request(now);
     const bool changed = !m_video || !m_video->request().matches(wanted);
     const bool behind = m_video && !m_video->finished() && m_video->produced() / m_video->request().rate < now - 1;
-    if ((!changed && !behind) || (m_rejected && m_rejected->matches(wanted))) return;
+    if (m_rejected && m_rejected->matches(wanted)) return;
+    if (!changed && !behind) {
+        const double end = m_video->end() / m_video->request().rate;
+        if (end >= 0 && now > end - 1 && hasPicture(end))
+            m_next = std::make_unique<VideoStream>(request(end), m_decoders);
+        return;
+    }
     const double lead = m_video ? qBound(0.1, m_video->startup() * 0.0012, 10.) : 0.1;
     if (!hasPicture(now + lead)) return;
     m_next = std::make_unique<VideoStream>(request(now + lead), m_decoders);

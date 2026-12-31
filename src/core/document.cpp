@@ -1,4 +1,5 @@
 #include "document.h"
+#include "exportplan.h"
 #include "media.h"
 
 #include <filesystem>
@@ -14,6 +15,7 @@ Document::Document(QObject *parent) : QObject(parent), m_timeline(this)
     connect(&m_timeline, &Timeline::visualChanged, this, &Document::pictureChanged);
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
+            m_steps.clear();
             m_staging.reset();
             emit busyChanged();
             emit failed(tr("Unable to start %1. Check that it is on PATH.").arg(m_process.program()));
@@ -21,14 +23,14 @@ Document::Document(QObject *parent) : QObject(parent), m_timeline(this)
     });
     connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         QString error;
-        if (status != QProcess::NormalExit || code || QFileInfo(m_encoded).size() <= 0) {
+        // The file is there once FFmpeg has run for the last time. Exiv2 only adds tags to it.
+        const bool written = m_steps.isEmpty() || m_steps.first().program != "ffmpeg";
+        if (status != QProcess::NormalExit || code || (written && QFileInfo(m_encoded).size() <= 0)) {
             error = QString::fromUtf8(m_process.readAllStandardError()).trimmed().left(600);
             if (error.isEmpty())
                 error = tr("FFmpeg produced no output. Check the container and selected codecs.");
-        } else if (!m_tagArgs.isEmpty()) {
-            const auto args = m_tagArgs;
-            m_tagArgs.clear();
-            m_process.start("exiv2", args + QStringList{m_encoded});
+        } else if (!m_steps.isEmpty()) {
+            runNextStep();
             return;
         } else {
             // Stage beside the destination so even seekable muxers can publish atomically.
@@ -38,6 +40,7 @@ Document::Document(QObject *parent) : QObject(parent), m_timeline(this)
             if (ec)
                 error = QString::fromStdString(ec.message());
         }
+        m_steps.clear();
         m_staging.reset();
         emit busyChanged();
         if (error.isEmpty())
@@ -88,7 +91,8 @@ void Document::importFiles(const QList<QUrl> &files, const QVariantMap &previous
                 m_inputs.append(source.url);
             m_source = m_inputs.first();
             m_defaults = batch.settings;
-            m_timeline.importSources(batch.sources, keep, m_defaults.value("streams").toList());
+            m_timeline.importSources(batch.sources, keep, m_defaults.value("streams").toList(),
+                                     m_defaults.value("cuts").toList());
             emit loaded();
             emit imported(keep > 0, batch.settings);
         } else {
@@ -164,11 +168,21 @@ static QString shellCommand(const QString &program, QStringList args)
 
 QString Document::command(const QString &filters, const QUrl &target, const QVariantMap &settings) const
 {
-    auto args = Media::arguments(m_inputs, filters, settings);
-    if (args.isEmpty())
+    const auto plan = Media::exportPlan(m_inputs, filters, settings, m_timeline.packets());
+    if (plan.arguments.isEmpty())
         return {};
-    args << target.toLocalFile();
-    auto result = shellCommand("ffmpeg", args);
+    QStringList steps;
+    for (const auto &list : plan.lists)
+        steps << "printf '%s' " + quote(list.second) + " > " + list.first;
+    for (const auto &piece : plan.pieces)
+        steps << shellCommand("ffmpeg", piece);
+    steps << shellCommand("ffmpeg", plan.arguments + QStringList{target.toLocalFile()});
+    auto result = steps.join(" &&\n");
+    if (!plan.pieces.isEmpty()) {
+        // Pieces can be large, so they go beside the destination, as in save().
+        const auto folder = QFileInfo(target.toLocalFile()).dir().filePath(".ffgui-XXXXXX");
+        result = "dir=$(mktemp -d " + quote(folder) + ") &&\n(cd \"$dir\" &&\n" + result + "); rm -r \"$dir\"";
+    }
     auto tags = Media::imageTagArguments(settings);
     if (!tags.isEmpty()) {
         tags << target.toLocalFile();
@@ -193,8 +207,8 @@ void Document::save(const QString &filters, const QUrl &target, const QVariantMa
         emit failed(tr("Choose a different file to preserve your original."));
         return;
     }
-    const auto args = Media::arguments(m_inputs, filters, settings);
-    if (args.isEmpty()) {
+    const auto plan = Media::exportPlan(m_inputs, filters, settings, m_timeline.packets());
+    if (plan.arguments.isEmpty()) {
         emit failed(tr("Include at least one stream."));
         return;
     }
@@ -209,10 +223,27 @@ void Document::save(const QString &filters, const QUrl &target, const QVariantMa
         emit failed(staging->errorString());
         return;
     }
+    for (const auto &[name, content] : plan.lists) {
+        QFile file(staging->filePath(name));
+        if (file.open(QIODevice::WriteOnly) && file.write(content.toUtf8()) >= 0 && file.flush()) continue;
+        emit failed(file.errorString());
+        return;
+    }
     m_staging = std::move(staging);
     m_target = path;
-    m_tagArgs = Media::imageTagArguments(settings);
     m_encoded = m_staging->filePath("output." + format);
+    m_steps.clear();
+    for (const auto &piece : plan.pieces) m_steps.append({"ffmpeg", piece});
+    m_steps.append({"ffmpeg", plan.arguments + QStringList{m_encoded}});
+    const auto tags = Media::imageTagArguments(settings);
+    if (!tags.isEmpty()) m_steps.append({"exiv2", tags + QStringList{m_encoded}});
+    m_process.setWorkingDirectory(m_staging->path());
     emit busyChanged();
-    m_process.start("ffmpeg", args + QStringList{m_encoded});
+    runNextStep();
+}
+
+void Document::runNextStep()
+{
+    const auto step = m_steps.takeFirst();
+    m_process.start(step.program, step.arguments);
 }

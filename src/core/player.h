@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audioplayer.h"
+#include "framecache.h"
 #include "videostream.h"
 
 #include <QElapsedTimer>
@@ -17,6 +18,8 @@ class Player : public QObject
     // The playing picture with edits applied. Empty until one is decoded.
     Q_PROPERTY(QImage frame READ frame NOTIFY frameChanged)
     Q_PROPERTY(bool hasFrame READ hasFrame NOTIFY frameChanged)
+    // While stepping, the picture runs ahead of the exact still and stays until that is ready.
+    Q_PROPERTY(bool holding READ holding NOTIFY frameChanged)
     // Waiting for the first picture or sound after Play.
     Q_PROPERTY(bool buffering READ buffering NOTIFY bufferingChanged)
 
@@ -29,16 +32,21 @@ public:
         QSize pixels;
         // A smaller copy that decodes faster, or empty.
         QString proxy;
+        // The parts to play, or empty for all of it. Seconds and all positions count only these.
+        Ranges kept;
         bool operator==(const Picture &other) const {
-            return path == other.path && stream == other.stream && rate == other.rate
-                && seconds == other.seconds && pixels == other.pixels && proxy == other.proxy;
+            return path == other.path && stream == other.stream && rate == other.rate && seconds == other.seconds
+                && pixels == other.pixels && proxy == other.proxy && kept == other.kept;
         }
     };
     struct Sound {
         QString path;
         int stream = 0;
         double seconds = 0;
-        bool operator==(const Sound &other) const { return path == other.path && stream == other.stream; }
+        Ranges kept;
+        bool operator==(const Sound &other) const {
+            return path == other.path && stream == other.stream && kept == other.kept;
+        }
     };
     struct Stats {
         int shown = 0;      // Distinct frames on screen.
@@ -51,6 +59,7 @@ public:
     explicit Player(QObject *parent = nullptr);
     QImage frame() const { return m_frame; }
     bool hasFrame() const { return !m_frame.isNull(); }
+    bool holding() const { return m_holding; }
     bool buffering() const { return m_buffering; }
     qint64 frameIndex() const { return m_shown; }
     const Stats &stats() const { return m_stats; }
@@ -69,6 +78,8 @@ public:
     void pause();
     // Drops the decoders, for example after a seek.
     void release();
+    // Shows a frame of the paused clip, counted over all of it, and decodes on in that direction.
+    void stepTo(qint64 number, int direction, qint64 count);
     void setVolume(float volume) { m_audio.setVolume(volume); }
     // Moves playback on and returns the current time.
     double advance();
@@ -85,6 +96,8 @@ private:
     void setBuffering(bool buffering);
     double clock();
     void show(double now);
+    void closeStreams();
+    bool showStep();
 
     AudioPlayer m_audio;
     DecoderThreads m_decoders;
@@ -106,5 +119,10 @@ private:
     double m_anchor = 0;
     QElapsedTimer m_clock;
     QTimer m_idle;
+    FrameCache m_cache;
+    // Looks for a step's frame that was not decoded in time.
+    QTimer m_poll;
+    qint64 m_step = 0;
+    bool m_holding = false;
     Stats m_stats;
 };

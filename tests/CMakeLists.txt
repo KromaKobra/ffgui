@@ -15,6 +15,14 @@ qt_add_executable(composition-test tst_composition.cpp)
 target_link_libraries(composition-test PRIVATE media_core Qt6::Test)
 add_test(NAME composition COMMAND composition-test)
 
+qt_add_executable(export-test tst_export.cpp)
+target_link_libraries(export-test PRIVATE editor_core Qt6::Test)
+add_test(NAME export COMMAND export-test)
+
+qt_add_executable(cuts-test tst_cuts.cpp)
+target_link_libraries(cuts-test PRIVATE media_core Qt6::Test)
+add_test(NAME cuts COMMAND cuts-test)
+
 qt_add_executable(timeline-test tst_timeline.cpp)
 target_link_libraries(timeline-test PRIVATE editor_core Qt6::Test)
 add_test(NAME timeline COMMAND timeline-test)

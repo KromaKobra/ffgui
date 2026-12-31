@@ -1,6 +1,11 @@
 #include "timeline.h"
+#include "exportplan.h"
+
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
 
 #include <cmath>
+#include <limits>
 
 Timeline::Timeline(QObject *parent) : QAbstractListModel(parent)
 {
@@ -21,7 +26,8 @@ QHash<int, QByteArray> Timeline::roleNames() const
 {
     return {{TrackId,"trackId"}, {Kind,"kind"}, {FileLabel,"fileLabel"}, {Local,"localIndex"},
             {Input,"inputIndex"}, {Included,"included"}, {Codec,"codec"}, {SourceCodec,"sourceCodec"},
-            {ClipDuration,"clipDuration"}, {FrameTotal,"frameTotal"}, {Picture,"picture"}, {StreamType,"streamType"}};
+            {ClipDuration,"clipDuration"}, {FrameTotal,"frameTotal"}, {Picture,"picture"}, {StreamType,"streamType"},
+            {Encoded,"encoded"}};
 }
 
 int Timeline::rowCount(const QModelIndex &parent) const
@@ -56,6 +62,7 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
     case ClipDuration: return track.value("seconds").toDouble();
     case FrameTotal: return track.value("frames");
     case Picture: return source(row).pictures.value(track.value("local").toInt());
+    case Encoded: return Cuts::toVariant(m_encoded.value(row));
     default: return {};
     }
 }
@@ -65,11 +72,16 @@ int Timeline::inputCount() const
     return m_tracks.isEmpty() ? 0 : m_tracks.last().value("input").toInt() + 1;
 }
 
-void Timeline::importSources(QList<Media::Source> sources, int keep, const QVariantList &tracks)
+void Timeline::importSources(QList<Media::Source> sources, int keep, const QVariantList &tracks, const QVariantList &cuts)
 {
     pause();
     m_player.release();
     if (!keep) {
+        // A file opened again may have changed.
+        m_packets.clear();
+        m_waiting.clear();
+        emit indexingChanged();
+        clearMark();
         beginResetModel();
         m_tracks.clear();
         m_visual = -1;
@@ -79,7 +91,7 @@ void Timeline::importSources(QList<Media::Source> sources, int keep, const QVari
     }
     m_sources.resize(keep);
     m_sources.append(std::move(sources));
-    sync(tracks);
+    sync(tracks, cuts);
 }
 
 int Timeline::first(const QString &type, bool includedOnly) const
@@ -92,7 +104,7 @@ int Timeline::first(const QString &type, bool includedOnly) const
     return -1;
 }
 
-void Timeline::sync(const QVariantList &tracks)
+void Timeline::sync(const QVariantList &tracks, const QVariantList &cuts, bool filtered)
 {
     const int count = tracks.size();
     if (count && tracks.last().toMap().value("input").toInt() >= m_sources.size()) return;
@@ -117,6 +129,24 @@ void Timeline::sync(const QVariantList &tracks)
         beginInsertRows({}, rowCount(), count - 1);
         for (int i = rowCount(); i < count; ++i) m_tracks.append(tracks[i].toMap());
         endInsertRows();
+    }
+    const auto ranges = Cuts::fromVariant(cuts);
+    const bool cut = ranges != m_cuts;
+    if (cut) {
+        pause();
+        m_player.release();
+        m_cuts = ranges;
+    }
+    if (cut || changed) indexInputs();
+    if (cut || changed || filtered != m_filtered) {
+        m_filtered = filtered;
+        updateEncoded();
+    }
+    if (cut && !changed) {
+        m_player.setPicture(playerPicture());
+        emit cutsChanged();
+        // The cut under the playhead may be another one now.
+        emit positionChanged();
     }
     if (!changed) return;
     QList<Proxies::Clip> clips;
@@ -177,7 +207,126 @@ void Timeline::updateTiming()
     }
     m_position = qMin(m_position, m_duration);
     emit timingChanged();
+    emit cutsChanged();
     emit positionChanged();
+}
+
+// Only a cut needs to know the packets, so files are read when the first one is made.
+void Timeline::indexInputs()
+{
+    if (m_cuts.isEmpty()) return;
+    for (const auto &item : std::as_const(m_sources)) {
+        const auto path = item.url.toLocalFile();
+        if (path.isEmpty() || m_packets.contains(path) || m_waiting.contains(path)) continue;
+        auto *watcher = new QFutureWatcher<Media::PacketIndex>(this);
+        m_waiting.insert(path, watcher);
+        connect(watcher, &QFutureWatcher<Media::PacketIndex>::finished, this, [this, watcher, path] {
+            watcher->deleteLater();
+            // The project may have been replaced meanwhile, even by one with the same file.
+            if (m_waiting.value(path) != watcher) return;
+            m_waiting.remove(path);
+            m_packets.insert(path, watcher->result());
+            updateEncoded();
+            emit indexingChanged();
+        });
+        watcher->setFuture(QtConcurrent::run(Media::indexPackets, path));
+    }
+    emit indexingChanged();
+}
+
+QList<Media::PacketIndex> Timeline::packets() const
+{
+    QList<Media::PacketIndex> list;
+    for (const auto &item : m_sources) list.append(m_packets.value(item.url.toLocalFile()));
+    return list;
+}
+
+void Timeline::updateEncoded()
+{
+    const auto known = packets();
+    m_encoded.resize(rowCount());
+    for (int row = 0; row < rowCount(); ++row) {
+        const auto &track = m_tracks.at(row);
+        const auto index = known.value(track.value("input").toInt()).value(track.value("local").toInt());
+        const auto next = Media::encodedRanges(track, m_filtered, m_cuts, index);
+        if (next == m_encoded[row]) continue;
+        m_encoded[row] = next;
+        emit dataChanged(this->index(row), this->index(row), {Encoded});
+    }
+    emit encodedChanged();
+}
+
+double Timeline::snap(double seconds) const
+{
+    const double rate = m_rate ? m_rate : 100;
+    const double time = std::round(seconds * rate) / rate;
+    // The duration that a file states can end inside its last frame.
+    return time > m_duration - 0.5 / rate ? m_duration : qMax(0., time);
+}
+
+bool Timeline::leavesNothing(const Ranges &cuts) const
+{
+    return Cuts::length(Cuts::kept(cuts, m_duration)) < frameLength() / 2;
+}
+
+QVariantList Timeline::cutsWith(double from, double to) const
+{
+    const Range cut{snap(from), snap(to)};
+    const auto next = Cuts::add(m_cuts, cut);
+    return cut.length() <= 0 || leavesNothing(next) ? QVariantList{} : Cuts::toVariant(next);
+}
+
+QVariantList Timeline::cutsWithout(int cut) const
+{
+    auto next = m_cuts;
+    if (cut >= 0 && cut < next.size()) next.removeAt(cut);
+    return Cuts::toVariant(next);
+}
+
+QVariantList Timeline::cutsMoved(int cut, double from, double to) const
+{
+    if (cut < 0 || cut >= m_cuts.size()) return cuts();
+    const auto old = m_cuts[cut];
+    const double lower = cut ? m_cuts[cut - 1].to : 0;
+    const double upper = cut + 1 < m_cuts.size() ? m_cuts[cut + 1].from : m_duration;
+    const double step = frameLength();
+    if (from != old.from) from = qBound(lower, snap(from), qMax(lower, snap(old.to - step)));
+    if (to != old.to) to = qBound(qMin(upper, snap(old.from + step)), snap(to), upper);
+    auto next = m_cuts;
+    next[cut] = {from, to};
+    return leavesNothing(next) ? cuts() : Cuts::toVariant(next);
+}
+
+int Timeline::cutAtPlayhead() const
+{
+    // Half of a frame hides rounding at the edges.
+    const double time = m_position + frameLength() / 2;
+    for (int i = 0; i < m_cuts.size(); ++i)
+        if (time > m_cuts[i].from && time < m_cuts[i].to) return i;
+    return -1;
+}
+
+void Timeline::markStart()
+{
+    const double at = frameStart();
+    if (m_markTo >= 0 && m_markTo <= at) m_markTo = -1;
+    m_markFrom = at;
+    emit markChanged();
+}
+
+void Timeline::markEnd()
+{
+    const double at = frameEnd();
+    if (m_markFrom >= at) m_markFrom = -1;
+    m_markTo = at;
+    emit markChanged();
+}
+
+void Timeline::clearMark()
+{
+    if (!marked()) return;
+    m_markFrom = m_markTo = -1;
+    emit markChanged();
 }
 
 QUrl Timeline::visualSource() const
@@ -253,8 +402,16 @@ void Timeline::seek(double seconds)
 
 void Timeline::step(int frames)
 {
-    if (rate()) seek(qBound<qint64>(0, frame() + frames, frameCount() - 1) / rate());
-    else seek(position() + frames * 0.01);
+    if (!rate()) {
+        seek(position() + frames * 0.01);
+        return;
+    }
+    const auto number = qBound<qint64>(0, frame() + frames, frameCount() - 1);
+    pause();
+    // The picture comes first, so that the editor knows about it when the playhead moves.
+    if (isMoving(m_visual)) m_player.stepTo(number, frames < 0 ? -1 : 1, frameCount());
+    else m_player.release();
+    moveTo(number / rate());
 }
 
 void Timeline::pause()
@@ -285,8 +442,24 @@ Player::Picture Timeline::playerPicture() const
 {
     if (!isMoving(m_visual)) return {};
     const auto &track = m_tracks.at(m_visual);
-    return {source(m_visual).url.toLocalFile(), visualStream(), track.value("rate").toDouble(),
-            track.value("seconds").toDouble(), original().size(), visualProxy()};
+    double seconds = 0;
+    const auto parts = playedParts(m_visual, seconds);
+    if (!m_cuts.isEmpty() && parts.isEmpty()) return {};
+    return {source(m_visual).url.toLocalFile(), visualStream(), track.value("rate").toDouble(), seconds,
+            original().size(), visualProxy(), parts};
+}
+
+// What to play of a track, and for how long. Empty without cuts, which plays it as it is.
+Ranges Timeline::playedParts(int row, double &seconds) const
+{
+    seconds = m_tracks.at(row).value("seconds").toDouble();
+    if (m_cuts.isEmpty()) return {};
+    auto parts = Cuts::kept(m_cuts, seconds);
+    // The length of a track is an estimate. What is not cut at the end plays until it runs out.
+    const bool open = !parts.isEmpty() && parts.last().to >= seconds;
+    seconds = Cuts::length(parts);
+    if (open) parts.last().to = std::numeric_limits<double>::infinity();
+    return parts;
 }
 
 QString Timeline::visualProxy() const
@@ -299,14 +472,24 @@ Player::Sound Timeline::playerSound() const
     const int row = first("audio", true);
     if (row < 0) return {};
     const auto &track = m_tracks.at(row);
-    return {source(row).url.toLocalFile(), track.value("local").toInt(), track.value("seconds").toDouble()};
+    double seconds = 0;
+    const auto parts = playedParts(row, seconds);
+    if (!m_cuts.isEmpty() && parts.isEmpty()) return {};
+    return {source(row).url.toLocalFile(), track.value("local").toInt(), seconds, parts};
 }
 
 void Timeline::togglePlayback()
 {
     if (playing() || !duration()) { pause(); return; }
-    if (position() >= duration()) moveTo(0);
-    m_player.start(position(), playerPicture(), playerSound());
+    // The player only knows what is kept. After a cut at the end, playback stops on the last
+    // frame that stays, which counts as the end too.
+    const auto parts = kept();
+    if (parts.isEmpty()) return;
+    const double end = Cuts::length(parts) - (parts.last().to < m_duration ? frameLength() : 0);
+    double start = Cuts::toEdited(parts, position());
+    if (start >= end - 1e-6) start = 0;
+    moveTo(Cuts::toSource(parts, start));
+    m_player.start(start, playerPicture(), playerSound());
     m_playing = true;
     m_timer.start();
     emit playingChanged();
@@ -315,8 +498,12 @@ void Timeline::togglePlayback()
 void Timeline::advance()
 {
     if (!m_playing) return;
-    moveTo(m_player.advance());
-    if (position() >= duration()) pause();
+    const auto parts = kept();
+    const double edited = m_player.advance();
+    moveTo(Cuts::toSource(parts, edited));
+    if (edited < Cuts::length(parts)) return;
+    pause();
+    if (parts.last().to < m_duration) moveTo(parts.last().to - frameLength());
 }
 
 QString Timeline::timecode(double seconds) const
