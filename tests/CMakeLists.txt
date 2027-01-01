@@ -32,6 +32,11 @@ target_link_libraries(proxies-test PRIVATE editor_core Qt6::Test)
 add_test(NAME proxies COMMAND proxies-test)
 set_tests_properties(proxies PROPERTIES ENVIRONMENT "FFGUI_AUDIO=null")
 
+qt_add_executable(recorder-test tst_recorder.cpp)
+target_link_libraries(recorder-test PRIVATE editor_core Qt6::Test)
+add_test(NAME recorder COMMAND recorder-test)
+set_tests_properties(recorder PROPERTIES ENVIRONMENT "FFGUI_AUDIO=null")
+
 # Checks frames against the clock, so nothing else may run beside it.
 qt_add_executable(playback-test tst_playback.cpp)
 target_link_libraries(playback-test PRIVATE editor_core Qt6::Test)

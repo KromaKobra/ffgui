@@ -1,6 +1,7 @@
 #include "document.h"
 #include "media.h"
 #include "preview.h"
+#include "recorder.h"
 
 #include <QImageReader>
 
@@ -17,6 +18,7 @@ class EditorTest : public QObject
     QQmlApplicationEngine engine;
     QQuickWindow *window = nullptr;
     Document *doc = nullptr;
+    Recorder *recorder = nullptr;
 
     QJSValue eval(const QString &expression)
     {
@@ -68,6 +70,20 @@ class EditorTest : public QObject
         auto *item = visibleText(text);
         QVERIFY2(item, qPrintable(text));
         click(item->mapToScene({item->width()/2, item->height()/2}).toPoint());
+    }
+
+    // Clicks a button of an open dialog, which can be a window of its own.
+    void answer(const QString &button)
+    {
+        for (auto *candidate : QGuiApplication::topLevelWindows()) {
+            auto *dialog = qobject_cast<QQuickWindow *>(candidate);
+            auto *item = dialog && dialog->isVisible() ? visibleText(button, dialog->contentItem()) : nullptr;
+            if (!item) continue;
+            QTest::mouseClick(dialog, Qt::LeftButton, {}, item->mapToScene({item->width()/2, item->height()/2}).toPoint());
+            QTest::qWait(100);
+            return;
+        }
+        QFAIL(qPrintable(button));
     }
 
     // Scrolls an inspector row into view, as a user would before clicking it.
@@ -124,6 +140,18 @@ class EditorTest : public QObject
         return decoder.readAllStandardOutput();
     }
 
+    // Records a test tone. The app adds it to the timeline.
+    void record(const QTemporaryDir &folder)
+    {
+        QVERIFY(recorder);
+        recorder->setFolder(folder.path());
+        recorder->start();
+        QTRY_VERIFY(recorder->seconds() >= 1);
+        recorder->stop();
+        QTRY_VERIFY(!recorder->recording());
+        QTRY_VERIFY(!doc->loading());
+    }
+
     void waitForPreview()
     {
         QCoreApplication::processEvents();
@@ -149,6 +177,7 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(window));
         doc = window->findChild<Document *>("document");
         QVERIFY(doc);
+        recorder = window->findChild<Recorder *>("recorder");
         auto dock = window->findChild<QObject *>("dock");
         QVERIFY(dock);
         engine.globalObject().setProperty("doc", engine.newQObject(doc));
@@ -161,6 +190,9 @@ private slots:
         QCOMPARE(doc->timeline()->rowCount(), 0);
         QVERIFY(eval("!doc.hasMedia && !doc.dirty && !doc.canUndo && !doc.canExport").toBool());
         QVERIFY(visibleItem("openFirst"));
+        press("recordFirst");
+        QVERIFY(eval("dock.panel('record').isCurrent").toBool());
+        QVERIFY(visibleItem("recordButton")->isEnabled());
         QVERIFY(!visibleItem("undo")->isEnabled() && !visibleItem("redo")->isEnabled());
         eval("dock.openPanel('export')");
         QVERIFY(!visibleItem("exportButton")->isEnabled());
@@ -655,6 +687,197 @@ private slots:
         QCOMPARE(doc->pixels(), QSize(320,240));
         QCOMPARE(line->frameCount(), 50);
         QVERIFY(qAbs(line->duration() - 2.) < .05);
+    }
+
+    void recordingJoinsTimeline()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("FFmpeg or ffprobe unavailable");
+        QTemporaryDir dir;
+        record(dir);
+        auto *line = doc->timeline();
+        QCOMPARE(line->rowCount(), 2);
+        QCOMPARE(line->index(1, 0).data(Timeline::StreamType).toString(), "audio");
+        QVERIFY(qAbs(line->duration() - recorder->seconds()) < .1);
+        QVERIFY(eval("doc.history.length === 2 && doc.canUndo").toBool());
+        // FFgui must not record itself.
+        line->togglePlayback();
+        QVERIFY(line->playing());
+        recorder->start();
+        QVERIFY(!line->playing());
+        recorder->stop();
+        QTRY_VERIFY(!recorder->recording());
+        QTRY_VERIFY(!doc->loading());
+        eval("doc.restore(0)");
+        QCOMPARE(line->rowCount(), 1);
+    }
+
+    void recordPanel()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("FFmpeg or ffprobe unavailable");
+        QTemporaryDir dir;
+        recorder->setFolder(dir.path());
+        QTest::keyClick(window, Qt::Key_R, Qt::ControlModifier);
+        QTRY_VERIFY(visibleItem("recordButton"));
+        QVERIFY(visibleItem("recordDevice")->property("displayText").toString().startsWith("System default"));
+        // All tabs beside it fit in the default layout.
+        const double left = visibleItem("recordButton")->mapToScene({}).x() - 12;
+        QVERIFY(visibleText("Inspector")->mapToScene({}).x() >= left);
+        press("recordButton");
+        QTRY_VERIFY(recorder->seconds() >= 1);
+        QVERIFY(!visibleItem("recordDevice")->isEnabled());
+        QCOMPARE(visibleItem("recordDevice")->property("displayText").toString(), "Test tone");
+        QVERIFY(!visibleItem("recordHint"));
+        QVERIFY(visibleItem("statusText")->property("text").toString().startsWith("Recording 00:0"));
+        capture("record");
+        press("recordButton");
+        QTRY_COMPARE(doc->timeline()->rowCount(), 2);
+        QTRY_VERIFY(!doc->loading());
+        QVERIFY(visibleItem("recordDevice")->isEnabled());
+        capture("recorded");
+
+        // On its own timeline, it is cut and exported like any other file.
+        press("openRecording");
+        QTRY_COMPARE(doc->timeline()->rowCount(), 1);
+        QTRY_VERIFY(!doc->loading());
+        QCOMPARE(eval("doc.state.format").toString(), "flac");
+        QCOMPARE(eval("doc.state.streams[0].codec").toString(), "copy");
+        const auto whole = decode(recorder->file().toLocalFile(), true);
+        eval("doc.cut(0, .5)");
+        QTRY_VERIFY(!doc->timeline()->indexing());
+        for (const QString format : {"wav", "mp3"}) {
+            engine.globalObject().setProperty("container", format);
+            eval("doc.setContainer(container)");
+            QTRY_COMPARE(eval("doc.state.format").toString(), format);
+            QTRY_VERIFY(!doc->loading());
+            const auto output = dir.filePath("take." + format);
+            exportTo(output);
+            const auto sound = decode(output, true);
+            QVERIFY(!sound.isEmpty());
+            // MP3 pads its ends.
+            const double removed = double(whole.size() - sound.size()) / 2 / 48000;
+            QVERIFY2(qAbs(removed - .5) < (format == "wav" ? .01 : .1), qPrintable(QString::number(removed)));
+        }
+
+        // The menu entry stops a recording from anywhere.
+        recorder->start();
+        eval("dock.openPanel('inspector')");
+        QTRY_VERIFY(recorder->seconds() > 0);
+        QTest::keyClick(window, Qt::Key_R, Qt::ControlModifier);
+        QVERIFY(recorder->stopping());
+        QTRY_VERIFY(!recorder->recording());
+        QTRY_VERIFY(!doc->loading());
+    }
+
+    void recordHints()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty()) QSKIP("FFmpeg unavailable");
+        QTemporaryDir dir;
+        recorder->setFolder(dir.path());
+        eval("dock.openPanel('record')");
+        QTRY_VERIFY(visibleItem("recordButton"));
+        recorder->setDevice("silence");
+        QCOMPARE(visibleItem("recordDevice")->property("displayText").toString(), "Silence");
+        press("recordButton");
+        QTRY_VERIFY(visibleItem("recordHint"));
+        QVERIFY(recorder->seconds() > 2);
+        QVERIFY(visibleItem("recordHint")->property("text").toString().startsWith("No sound"));
+        capture("silence");
+        press("recordButton");
+        QTRY_VERIFY(!recorder->recording());
+        QTRY_VERIFY(!doc->loading());
+
+        // Sound that stops for good also deserves a word.
+        recorder->setDevice("pause");
+        recorder->start();
+        QTRY_VERIFY(recorder->seconds() >= 3.5);
+        QVERIFY(!visibleItem("recordHint"));
+        QTRY_VERIFY(visibleItem("recordHint"));
+        QVERIFY(recorder->quiet() > 5);
+        recorder->stop();
+        QTRY_VERIFY(!recorder->recording());
+        QTRY_VERIFY(!doc->loading());
+        recorder->setDevice("");
+
+        recorder->setOutputs({});
+        QTRY_VERIFY(visibleItem("recordHint"));
+        QCOMPARE(visibleItem("recordHint")->property("text").toString(), "No output device found.");
+        QVERIFY(!visibleItem("recordButton")->isEnabled());
+        // The choice survives a change of the list.
+        recorder->setOutputs({{"silence", "Silence"}, {"tone", "Test tone", true}});
+        QTRY_VERIFY(visibleItem("recordButton")->isEnabled());
+        QTRY_COMPARE(visibleItem("recordDevice")->property("displayText").toString(), "System default (Test tone)");
+        recorder->setDevice("tone");
+        recorder->setOutputs({{"tone", "Test tone", true}, {"silence", "Silence"}});
+        QTRY_COMPARE(visibleItem("recordDevice")->property("displayText").toString(), "Test tone");
+        recorder->setDevice("");
+    }
+
+    // A recording can end by itself, and unapplied changes are not in the history.
+    void recordingKeepsDraft()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("FFmpeg or ffprobe unavailable");
+        QTemporaryDir dir;
+        eval("doc.draft.output('outW', 320)");
+        QCOMPARE(eval("doc.pending.w").toInt(), 320);
+        record(dir);
+        QCOMPARE(doc->timeline()->rowCount(), 2);
+        QCOMPARE(eval("doc.pending ? doc.pending.w : 0").toInt(), 320);
+        eval("doc.startCrop(); doc.draft.update({x: 40, w: 200})");
+        record(dir);
+        QCOMPARE(doc->timeline()->rowCount(), 3);
+        QVERIFY(eval("doc.cropping && doc.draft.values.x === 40 && doc.draft.values.w === 200").toBool());
+        eval("doc.apply()");
+        QCOMPARE(eval("doc.resultW").toInt(), 200);
+        QCOMPARE(eval("doc.state.streams.length").toInt(), 3);
+        QCOMPARE(eval("doc.history.length").toInt(), 4);
+    }
+
+    void newTimelineAsksFirst()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("FFmpeg or ffprobe unavailable");
+        QTemporaryDir dir;
+        record(dir);
+        eval("dock.openPanel('record'); doc.cut(0, .5)");
+        press("openRecording");
+        QTRY_VERIFY(!doc->loading());
+        QCOMPARE(doc->timeline()->rowCount(), 2);
+        QVERIFY(eval("doc.state.cuts.length === 1 && doc.canUndo").toBool());
+        auto *question = window->findChild<QObject *>("replaceDialog");
+        QVERIFY(question);
+        QTRY_VERIFY(question->property("visible").toBool());
+        answer("Cancel");
+        QTRY_VERIFY(!question->property("visible").toBool());
+        QCOMPARE(doc->timeline()->rowCount(), 2);
+        press("openRecording");
+        QTRY_VERIFY(question->property("visible").toBool());
+        capture("replace");
+        answer("OK");
+        QTRY_COMPARE(doc->timeline()->rowCount(), 1);
+        QVERIFY(eval("doc.state.cuts.length === 0").toBool());
+        QTRY_VERIFY(!doc->loading());
+    }
+
+    void recordingWaitsForExport()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("FFmpeg or ffprobe unavailable");
+        QTemporaryDir dir;
+        record(dir);
+        loadMedia(QFINDTESTDATA("fixtures/sample.png"));
+        QSignalSpy saved(doc, &Document::saved);
+        const auto output = dir.filePath("still.png");
+        engine.globalObject().setProperty("destination", QUrl::fromLocalFile(output).toString());
+        engine.globalObject().setProperty("take", recorder->file().toString());
+        eval("doc.save(doc.filters, destination, doc.state); doc.addRecording(take); doc.addRecording(take)");
+        QVERIFY(doc->busy());
+        QCOMPARE(doc->timeline()->rowCount(), 1);
+        QTRY_COMPARE(doc->timeline()->rowCount(), 3);
+        QCOMPARE(saved.count(), 1);
+        QVERIFY(!QImage(output).isNull());
     }
 
     void liveAdjustments()

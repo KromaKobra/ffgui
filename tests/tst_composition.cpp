@@ -1,6 +1,9 @@
 #include "exportplan.h"
 #include "media.h"
 
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QtTest>
 
 class CompositionTest : public QObject
@@ -66,6 +69,23 @@ private slots:
         tracks[1] = audio;
         project["streams"] = tracks;
         QVERIFY(!Media::exportPlan(paths, "", project).arguments.contains("-stream_loop"));
+    }
+
+    // A recording that was cut off does not state its length either.
+    void unknownLength()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("FFmpeg or ffprobe unavailable");
+        QTemporaryDir dir;
+        const auto path = dir.filePath("piped.flac");
+        QProcess encoder;
+        encoder.setStandardOutputFile(path);
+        encoder.start("ffmpeg", {"-v", "error", "-f", "lavfi", "-i", "sine=d=2:r=48000", "-f", "flac", "pipe:1"});
+        QVERIFY(encoder.waitForFinished() && !encoder.exitCode());
+        const auto source = Media::read(QUrl::fromLocalFile(path));
+        QVERIFY2(source.error.isEmpty(), qPrintable(source.error));
+        const double seconds = source.defaults["streams"].toList().value(0).toMap()["seconds"].toDouble();
+        QVERIFY2(qAbs(seconds - 2) < .02, qPrintable(QString::number(seconds)));
     }
 };
 

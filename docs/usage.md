@@ -44,6 +44,30 @@ their own duration. Stills span the timeline.
   track. File tags come from the first input. Each stream retains its own
   tags unless you remove them.
 
+## Recording system audio
+
+Record what your computer is playing. Choose **File → Record audio…** or press
+Ctrl+R to open the **Record** tab.
+
+1. Choose a **Device**. **System default** means the output that is the default
+   when you press Record. It does not follow later changes.
+2. Press **Record**. The meter shows how loud the sound is. A hint appears if
+   nothing is heard at first, or if the sound stops for more than five seconds.
+3. Press **Stop**, or Ctrl+R from anywhere. The recording joins the timeline.
+   Cut and export it like any other file.
+
+- If the timeline already has media, the recording becomes another track, which
+  you can undo. All tracks start together, and cuts you already made apply to
+  it too. For a separate take, choose **Start a new timeline with it**. That
+  replaces the current timeline and its history, so FFgui asks first if you have
+  cuts or edits.
+- Recordings are lossless FLAC files in `Music/FFgui`. They stay there until you
+  delete them, even if you never export. They take several megabytes per minute.
+- Volume and mute usually do not affect a recording. FFgui pauses its own
+  playback when a recording starts. If you start it again, it is recorded too.
+- If the device is unplugged or FFgui closes, the recording ends there and the
+  file is kept. The device stays chosen and works again once it is back.
+
 ## Cutting
 
 Cut out an intro or anything else that does not belong, exactly to the frame.

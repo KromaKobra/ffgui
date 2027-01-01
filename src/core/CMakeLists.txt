@@ -30,6 +30,8 @@ qt_add_qml_module(editor_core STATIC
         decoder.cpp
         decoder.h
         ringbuffer.h
+        recorder.cpp
+        recorder.h
         document.cpp
         document.h
         preview.cpp

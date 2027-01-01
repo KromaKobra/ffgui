@@ -27,6 +27,8 @@ Document {
     // The unapplied geometry change, or null. Image changes preview live until Apply.
     readonly property var pending: pictureSelected ? draft.operation(cropping ? "Crop" : "Image") : null
     readonly property bool dirty: hasMedia && JSON.stringify(state) !== savedState
+    // Work that a new timeline would throw away.
+    readonly property bool edited: state.cuts.length > 0 || filters !== "" || !!pending || cropping
     readonly property bool canUndo: !loading && !cropping && cursor > 0
     readonly property bool canRedo: !loading && !cropping && cursor + 1 < history.length
     readonly property int resultW: state.steps.length ? state.steps[state.steps.length-1].w : pixels.width
@@ -141,18 +143,32 @@ Document {
     function addFiles(files, replace = false) {
         importFiles(files, replace || !hasMedia ? {} : state)
     }
+    // A recording can end during an export or an import. It joins the timeline afterwards.
+    property var recordings: []
+    function addRecording(file) {
+        recordings = recordings.concat([file])
+        addNextRecording()
+    }
+    function addNextRecording() {
+        if (busy || loading || !recordings.length) return
+        const file = recordings[0]
+        recordings = recordings.slice(1)
+        addFiles([file])
+    }
+    onBusyChanged: addNextRecording()
+    onLoadingChanged: addNextRecording()
     onImported: (appended, snapshot) => {
-        cropping = false
-        imageDraft = null
+        // More tracks leave an unapplied crop or image change alone.
         if (!appended) {
+            endDraft()
             history = []
             cursor = -1
         }
         state = Object.assign(initialState(), snapshot)
-        endDraft()
+        if (!appended) endDraft()
         commit(appended ? "Add media" : "Open " + fileName)
         if (!appended) savedState = JSON.stringify(state)
-        zoom = 0
+        if (!appended) zoom = 0
         refreshPreview()
     }
     // Leaves crop mode and starts a clean Image draft from the current result.

@@ -8,6 +8,7 @@ Item {
     id: view
     required property Editor editor
     signal openMedia()
+    signal recordAudio()
     readonly property var s: editor.draft.values
     readonly property real fit: !editor.hasPicture ? 1 : Math.max(0.001, Math.min((stage.width-32)/editor.displayW,
                                                           (stage.height-32)/editor.displayH))
@@ -65,7 +66,7 @@ Item {
             spacing: 12
             Label {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Open an image, video or audio file to start"
+                text: "Open a file or record audio to start"
                 dim: true
             }
             Button {
@@ -74,6 +75,12 @@ Item {
                 text: "Open…"; iconName: "folder"; primary: true
                 enabled: !view.editor.busy
                 onClicked: view.openMedia()
+            }
+            Button {
+                objectName: "recordFirst"
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Record audio…"
+                onClicked: view.recordAudio()
             }
         }
         Item {

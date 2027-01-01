@@ -6,7 +6,7 @@ From the repository root, with the [dependencies](../README.md#run-locally) inst
 
 ```sh
 cmake -S . -B build
-cmake --build build --target ffgui-images editor-test document-test composition-test cuts-test export-test timeline-test playback-test proxies-test editor_ui_qmllint timeline_ui_qmllint --parallel 6
+cmake --build build --target ffgui-images editor-test document-test composition-test cuts-test export-test timeline-test playback-test proxies-test recorder-test editor_ui_qmllint timeline_ui_qmllint --parallel 6
 ctest --test-dir build --output-on-failure --parallel 4
 ```
 
@@ -30,8 +30,11 @@ The QML language server and linter also look in `build/` for generated modules.
 - [Proxy tests](../tests/tst_proxies.cpp) cover building, reuse, cleanup and
   the size limit of preview copies, in a temporary cache.
 
+- [Recorder tests](../tests/tst_recorder.cpp) record a test tone. They cover lost
+  devices, crashes of FFmpeg and of the app, and folders that cannot be written.
+
 Tests set `FFGUI_AUDIO=null`, which replaces the sound device with a silent
-one that keeps time. Set `FFGUI_PLAYBACK_STATS=1` when running the editor to
+one that keeps time. Recorder then offers a test tone and silence as devices. Set `FFGUI_PLAYBACK_STATS=1` when running the editor to
 log shown, dropped and late frames each time playback pauses.
 
 ## Timeline and sources
@@ -124,6 +127,26 @@ for as long as playback lasts.
   every 10 frames. Edits use source pixels, so the copy is scaled up to the
   source size before the filters. Only Player and Preview read proxies.
   The export never does.
+
+## Recording
+
+[Recorder](../src/core/recorder.cpp) runs one FFmpeg process that reads the monitor
+of an output device and writes 24-bit FLAC. It knows nothing about the timeline.
+Main passes the finished file to `Editor.addRecording()`, which waits for a
+running export or import and then opens it like any other file.
+
+- Device names come from QMediaDevices. Its ids are the names PulseAudio and
+  PipeWire use, so `<id>.monitor` is FFmpeg's input.
+- The `astats` and `ametadata` filters print the peak of every 50 ms to standard
+  output, which gives the meter and the time. Writing `q` ends FFmpeg.
+- PipeWire moves a recording to the default device when its own is missing or
+  goes away. `PULSE_PROP` sets two stream properties that end it instead. The tests cannot cover
+  this. To check it, load a virtual device with
+  `pactl load-module module-null-sink sink_name=probe`, record it and unload it.
+- FFmpeg would go on recording after a crash of the app. The kernel sends it a
+  signal (`PR_SET_PDEATHSIG`), and it finishes the file.
+- `-flush_packets 1` keeps the sound if FFmpeg itself is killed. Such a file does
+  not state its length, so Media takes it from the packets.
 
 ## How edits reach the screen and disk
 

@@ -1,4 +1,5 @@
 #include "media.h"
+#include "packets.h"
 
 #include <QFileInfo>
 #include <QImageReader>
@@ -7,6 +8,8 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QRegularExpression>
+
+#include <optional>
 
 namespace {
 QByteArray run(const QString &program, const QStringList &args)
@@ -280,6 +283,7 @@ Media::Source Media::read(const QUrl &url)
         appendTags(tags, imageTags(path, frame), -1);
     bool playable = false;
     bool firstVideo = true;
+    std::optional<PacketIndex> packets;
     for (const auto &entry : streams) {
         const auto stream = entry.toObject();
         const int index = stream["index"].toInt();
@@ -289,10 +293,14 @@ Media::Source Media::read(const QUrl &url)
         double rate = video && !image ? frameRate(stream) : 0;
         double seconds = image ? 0 : durationOf(stream, duration);
         qint64 frames = stream["nb_frames"].toString().toLongLong();
-        if (video && !image && rate > 0) {
-            if (!frames) frames = qRound64(seconds * rate);
-            if (seconds <= 0) seconds = frames / rate;
+        if (seconds <= 0 && rate > 0) seconds = frames / rate;
+        if (seconds <= 0 && !image && (video || type == "audio")) {
+            // Recording stopped before the length was written. Only the packets tell it.
+            if (!packets) packets = indexPackets(path);
+            const auto known = packets->value(index);
+            if (!known.isEmpty()) seconds = known.times.last() + known.lengths.last();
         }
+        if (!frames && rate > 0) frames = qRound64(seconds * rate);
         if (video) {
             if (!firstVideo || frame.isNull())
                 source.pictures[index] = picture(path, index, false);

@@ -18,6 +18,7 @@ qt_add_qml_module(editor_ui STATIC
         model/Draft.qml
         model/Filters.js
         components/EncoderComboBox.qml
+        components/LevelMeter.qml
         panels/Histogram.qml
         panels/History.qml
         panels/Viewport.qml
@@ -34,6 +35,7 @@ qt_add_qml_module(editor_ui STATIC
         panels/export/StreamsSection.qml
         panels/export/MetadataSection.qml
         panels/export/CommandSection.qml
+        panels/record/RecordPanel.qml
     RESOURCES ${logo_files}
 )
 

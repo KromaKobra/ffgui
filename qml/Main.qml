@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Dialogs
+import FFgui.Core
 import FFgui.Timeline
 import Quilt
 import Quilt.Controls
@@ -32,6 +33,21 @@ ApplicationWindow {
         onSaved: path => {
             savedState = exportingState
             status = "Saved " + path
+        }
+        onFailed: reason => {
+            errorDialog.text = reason
+            errorDialog.open()
+        }
+    }
+    Recorder {
+        id: audioRecorder
+        objectName: "recorder"
+        // The recording would pick up FFgui's own playback.
+        onRecordingChanged: if (recording) doc.timeline.pause()
+        onFinished: file => {
+            doc.addRecording(file)
+            dock.openPanel("viewport")
+            dock.openPanel("timeline")
         }
         onFailed: reason => {
             errorDialog.text = reason
@@ -72,11 +88,20 @@ ApplicationWindow {
             doc.save(doc.filters, selectedFile, doc.state)
         }
     }
-    MessageDialog { id: errorDialog; title: "Image editor" }
+    MessageDialog { id: errorDialog; title: "FFgui" }
+    MessageDialog {
+        id: replaceDialog
+        objectName: "replaceDialog"
+        property url recording
+        title: "Start a new timeline"
+        text: "The cuts and edits on the current timeline will be lost."
+        buttons: MessageDialog.Ok | MessageDialog.Cancel
+        onAccepted: doc.addFiles([recording], true)
+    }
     MessageDialog {
         id: helpDialog
         title: "Using ffgui"
-        text: "Open files to stack tracks. Click or drag the timeline to scrub. Click a track to show it in the Inspector. Picture tracks also appear in the viewport.\n\nTo cut a section, press I on its first frame, O on its last and then Delete. Press [ or ] to cut everything before or after the current frame. Shift+Delete restores a cut. Zoom with + and -. Amber marks show what will be encoded again. Everything else is copied without loss.\n\nFor a picture track, the Inspector can resize, rotate, flip, straighten or crop. Apply to keep these changes or press Escape to discard them. Adjustments stay editable until export. Switch between Original and Edited to compare.\n\nThe Export tab sets the container, streams, metadata and file name. Saving always uses applied edits.\n\nScroll to zoom, middle-drag to pan and double-click to fit. Drag a number to scrub or click to type."
+        text: "Open files to stack tracks. Click or drag the timeline to scrub. Click a track to show it in the Inspector. Picture tracks also appear in the viewport.\n\nTo record what your computer is playing, press Ctrl+R, choose a device and press Record. The recording joins the timeline when you stop.\n\nTo cut a section, press I on its first frame, O on its last and then Delete. Press [ or ] to cut everything before or after the current frame. Shift+Delete restores a cut. Zoom with + and -. Amber marks show what will be encoded again. Everything else is copied without loss.\n\nFor a picture track, the Inspector can resize, rotate, flip, straighten or crop. Apply to keep these changes or press Escape to discard them. Adjustments stay editable until export. Switch between Original and Edited to compare.\n\nThe Export tab sets the container, streams, metadata and file name. Saving always uses applied edits.\n\nScroll to zoom, middle-drag to pan and double-click to fit. Drag a number to scrub or click to type."
     }
 
     menuBar: TitleBar {
@@ -87,6 +112,12 @@ ApplicationWindow {
             Action { text: "New timeline from files…"; shortcut: StandardKey.New; enabled: !doc.busy && !doc.loading; onTriggered: window.openMedia(true) }
             Action { text: "Save as…"; shortcut: StandardKey.SaveAs; enabled: doc.canExport; onTriggered: doc.requestSave() }
             Action { text: "Save"; shortcut: StandardKey.Save; enabled: doc.canExport; onTriggered: doc.requestSave() }
+            MenuSeparator {}
+            Action {
+                text: audioRecorder.recording ? "Stop recording" : "Record audio…"
+                shortcut: "Ctrl+R"
+                onTriggered: audioRecorder.recording ? audioRecorder.stop() : dock.openPanel("record")
+            }
             MenuSeparator {}
             Action { text: "Quit"; shortcut: "Ctrl+Q"; onTriggered: window.close() }
         }
@@ -111,6 +142,7 @@ ApplicationWindow {
             Action { text: "Inspector"; onTriggered: dock.openPanel("inspector") }
             Action { text: "Export"; onTriggered: dock.openPanel("export") }
             Action { text: "History"; onTriggered: dock.openPanel("history") }
+            Action { text: "Record"; onTriggered: dock.openPanel("record") }
             MenuSeparator {}
             Action { text: "Fit image"; shortcut: "Ctrl+0"; onTriggered: doc.zoom = 0 }
             Action { text: "Actual size"; shortcut: "Ctrl+1"; onTriggered: doc.zoom = 1 }
@@ -147,12 +179,12 @@ ApplicationWindow {
                 {tabs: ["viewport", "histogram"], current: "viewport", size: 0.69},
                 {tabs: ["timeline"]}
             ]},
-            {tabs: ["inspector", "export", "history"], current: "inspector", size: 0.258}
+            {tabs: ["inspector", "export", "history", "record"], current: "inspector", size: 0.278}
         ]})
         DockPanel {
             panelId: "viewport"; title: "Viewport"; closable: false
             minimumWidth: 260; minimumHeight: 180
-            Viewport { anchors.fill: parent; editor: doc; onOpenMedia: window.openMedia(false) }
+            Viewport { anchors.fill: parent; editor: doc; onOpenMedia: window.openMedia(false); onRecordAudio: dock.openPanel("record") }
         }
         DockPanel {
             panelId: "timeline"; title: "Timeline"; area: Dock.Bottom
@@ -191,6 +223,20 @@ ApplicationWindow {
             panelId: "history"; title: "History"; area: Dock.Right; minimumWidth: 225
             History { anchors.fill: parent; editor: doc }
         }
+        DockPanel {
+            panelId: "record"; title: "Record"; area: Dock.Right
+            minimumWidth: 330; minimumHeight: 200
+            RecordPanel {
+                anchors.fill: parent
+                editor: doc
+                recorder: audioRecorder
+                onOpenRequested: file => {
+                    replaceDialog.recording = file
+                    if (doc.edited) replaceDialog.open()
+                    else doc.addFiles([file], true)
+                }
+            }
+        }
     }
     footer: Rectangle {
         color: Theme.palette.surface
@@ -204,11 +250,13 @@ ApplicationWindow {
                   + "  ·  FFmpeg: " + (doc.busy ? "exporting…" : doc.timeline.playing ? "playing" : doc.preview.rendering ? "previewing…" : "idle")
         }
         Label {
+            objectName: "statusText"
             anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
             dim: true; font.pixelSize: 10
             width: parent.width/2; elide: Text.ElideMiddle; horizontalAlignment: Text.AlignRight
             textFormat: Text.PlainText
-            text: doc.loading ? "Reading media…" : doc.busy ? "Exporting…"
+            text: audioRecorder.recording ? "Recording " + doc.timeline.timecode(audioRecorder.seconds)
+                  : doc.loading ? "Reading media…" : doc.busy ? "Exporting…"
                   : doc.timeline.proxyProgress >= 0 ? "Preparing smooth playback… " + doc.timeline.proxyProgress + "%" : doc.status
         }
     }
